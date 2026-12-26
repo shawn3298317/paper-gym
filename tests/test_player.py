@@ -90,7 +90,7 @@ class Player(unittest.TestCase):
             p.fill("#r0", text); p.wait_for_selector("text=Not saved yet"); leave(p); self.start()
             p = self.open("judge")
             self.assertEqual(p.input_value("#r0"), text)
-            self.assertTrue(self.until(lambda: self.saved()["judge"]["v"]["r0"] == text)); p.close()
+            self.assertTrue(self.until(lambda: self.saved().get("judge", {}).get("v", {}).get("r0") == text)); p.close()
 
     def test_reworded_explanation_keeps_the_answer(self):
         p = self.open("judge"); p.fill("#r0", "mine"); self.until(lambda: "judge" in self.saved()); p.close()
@@ -106,11 +106,11 @@ class Player(unittest.TestCase):
         self.assertEqual(p.input_value("#r0"), "mine")
 
     def test_answers_stamped_by_the_first_version_still_count(self):
-        sys.path.insert(0, str(SRC)); import gym
-        x = next(x for x in json.loads((SRC / "library" / A / "studio.json").read_text())["exercises"] if x["id"] == "judge")
         (self.root / "state").mkdir(exist_ok=True)
-        (self.root / "state" / f"{A}.json").write_text(json.dumps({"n": 1, "a": {"judge": {"sig": gym.first_signature(x), "v": {"r0": "mine"}}}}))
-        self.assertEqual(self.open("judge").input_value("#r0"), "mine")
+        (self.root / "state" / f"{A}.json").write_text(json.dumps({"n": 1, "a": {"judge": {"sig": "5b0e4c321f", "v": {"r0": "mine"}}}}))
+        self.edit(lambda x, s: x["judge"].update(parked=True))
+        p = self.open("judge")
+        self.assertEqual(p.input_value("#r0"), "mine"); self.assertNotIn("judge", p.locator("#nav .o").evaluate_all("l => l.map(b => b.dataset.go)"))
 
     def test_chatty_visual_does_not_hold_up_saving(self):
         self.visual("function mount(el, gym) { setInterval(() => gym.save(Math.random()), 50) }")

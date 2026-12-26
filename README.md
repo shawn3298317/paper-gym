@@ -13,7 +13,7 @@ Leave comments in the app while it runs. The agent waits without using any model
 
 - Data: `library/` content, `state/` answers, `threads/` messages, `history/` snapshots, `.work/` copies the agent is editing and drafts from failed compiles.
 - Backup: `python3 gym.py backup ~/Backups` or `python3 gym.py backup gs://your-bucket/gym`. PDFs are left out.
-- Tests: `python3 tests/test_gym.py`
+- Tests: `python3 tests/test_gym.py`. Browser tests: `python3 tests/test_player.py`, which needs `pip install playwright` and `playwright install chromium`.
 - `ANTHROPIC_API_KEY` is removed from the agent's environment, so it uses your Claude login. If Claude Code ever makes `--bare` the default for `-p`, that login stops working there; the agent will show an error in the thread.
 - Another port: `GYM_PORT=9000 python3 gym.py up`
 

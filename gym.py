@@ -93,13 +93,19 @@ def misfits(v, want, at=""):
     return [] if KIND[want](v) else [f"{at} must be {want}"]
 
 
-# Changing one of these makes an old answer stale. Wording fields are left out on purpose.
-KEYED = ("type", "q", "options", "answer", "nodes", "blanks", "items", "steps", "claims", "prompt", "visual")
+# What an answer depends on. Changing one of these makes an old answer stale; changing any other wording does not.
+KEYED = {
+    "choice": ("q", "options", "answer"), "map": ("nodes.id", "nodes.title", "blanks"), "match": ("items.id", "items.title", "items.gap"),
+    "predict": ("items",), "derive": ("steps.q", "steps.options", "steps.answer"), "judge": ("claims.text", "claims.verdict"),
+    "compute": ("q", "setup", "answer", "tol"), "code": ("stub", "tests"), "write": ("prompt",), "visual": ("visual",),
+}
 
-
-def signature(ex):
-    core = json.dumps([ex.get(k) for k in KEYED], sort_keys=True, ensure_ascii=False)
-    return hashlib.sha1(core.encode("utf8", "surrogatepass")).hexdigest()[:10]
+def signature(x):
+    def value(path):
+        k, _, sub = path.partition(".")
+        return [e[sub] for e in x[k]] if sub else x.get(k)
+    core = json.dumps([x["type"], *map(value, KEYED[x["type"]])], sort_keys=True)
+    return "2-" + hashlib.sha1(core.encode()).hexdigest()[:10]
 
 
 def flat(s):
@@ -526,10 +532,10 @@ def rev(pid):
 class App(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
 
-    def send(self, code, body, kind="application/json"):
+    def send(self, code, body, kind="application/json", extra=()):
         b = body if isinstance(body, bytes) else json.dumps(body).encode()
         self.send_response(code)
-        for k, v in (("Content-Type", kind + "; charset=utf-8"), ("Content-Length", len(b)), ("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff")):
+        for k, v in (("Content-Type", kind + "; charset=utf-8"), ("Content-Length", len(b)), ("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff"), *extra):
             self.send_header(k, str(v))
         self.end_headers()
         self.wfile.write(b)
@@ -546,7 +552,7 @@ class App(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(n)) if n else None
         path = self.path.split("?")[0]
         if self.command == "GET" and path == "/":
-            return self.send(200, (ROOT / "player" / "index.html").read_bytes(), "text/html")
+            return self.send(200, (ROOT / "player" / "index.html").read_bytes(), "text/html", [("Content-Security-Policy", "frame-src 'self'")])  # a visual cannot navigate its frame to another site
         if path == "/api/papers":
             out = []
             for d in sorted(p for p in LIB.iterdir() if p.is_dir() and ID.match(p.name)):
