@@ -48,19 +48,20 @@ def write_atomic(path, text):
 
 
 # ---------------------------------------------------------------- contract
-TEXT, NUM, WHOLE, FLAG = "text", "a number", "a whole number", "true or false"
+TEXT, NUM, WHOLE, FLAG, KEY = "text", "a number", "a whole number", "true or false", "text other than `constructor`"
 KIND = {
     TEXT: lambda v: isinstance(v, str),
     NUM: lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v),
     WHOLE: lambda v: isinstance(v, int) and not isinstance(v, bool),
     FLAG: lambda v: isinstance(v, bool),
+    KEY: lambda v: isinstance(v, str) and v not in ("", "constructor"),  # the player looks things up by id, and every JavaScript object has a constructor
 }
 # A field is a kind, [kind] for a list, or a nested table. "?" marks an optional field.
-COMMON = {"id": TEXT, "title": TEXT, "minutes": NUM, "intro?": TEXT, "next?": TEXT, "visual?": TEXT, "parked?": FLAG, "evidence?": [{"where": TEXT, "quote?": TEXT}]}
+COMMON = {"id": KEY, "title": TEXT, "minutes": NUM, "intro?": TEXT, "next?": TEXT, "visual?": TEXT, "parked?": FLAG, "evidence?": [{"where": TEXT, "quote?": TEXT}]}
 SHAPE = {
     "choice": {"q": TEXT, "options": [TEXT], "answer": WHOLE, "why": TEXT},
-    "map": {"nodes": [{"id": TEXT, "title": TEXT, "kind?": TEXT, "sub?": TEXT, "receives?": TEXT, "does?": TEXT, "passes?": TEXT}], "blanks": [TEXT], "loop?": {"from": TEXT, "to": TEXT, "label": TEXT}},
-    "match": {"items": [{"id": TEXT, "title": TEXT, "gap": TEXT, "sub?": TEXT, "text?": TEXT}]},
+    "map": {"nodes": [{"id": KEY, "title": TEXT, "kind?": TEXT, "sub?": TEXT, "receives?": TEXT, "does?": TEXT, "passes?": TEXT}], "blanks": [TEXT], "loop?": {"from": TEXT, "to": TEXT, "label": TEXT}},
+    "match": {"items": [{"id": KEY, "title": TEXT, "gap": TEXT, "sub?": TEXT, "text?": TEXT}]},
     "predict": {"items": [{"label": TEXT, "actual": NUM, "min": NUM, "max": NUM}], "after?": TEXT},
     "derive": {"steps": [{"q": TEXT, "options": [TEXT], "answer": WHOLE, "why": TEXT, "eq?": TEXT}]},
     "judge": {"claims": [{"text": TEXT, "verdict": WHOLE, "why": TEXT}]},
@@ -69,7 +70,7 @@ SHAPE = {
     "write": {"prompt": TEXT, "reference": TEXT},
     "visual": {"visual": TEXT},
 }
-STUDIO = {"title": TEXT, "short": TEXT, "url?": TEXT, "type?": TEXT, "check?": [{"id": TEXT, "q": TEXT}]}
+STUDIO = {"title": TEXT, "short": TEXT, "url?": TEXT, "type?": TEXT, "check?": [{"id": KEY, "q": TEXT}]}
 
 
 def misfits(v, want, at=""):
@@ -162,8 +163,8 @@ def rules(x):
     def pick(o, a):
         if len(o) < 2 or not 0 <= a < len(o):
             out.append("needs at least two options and an answer index inside the list")
-    if not NAME.match(x["id"]) or x["id"] == "constructor":  # every JavaScript object already has one
-        out.append("id must be lowercase letters, digits and hyphens, and not `constructor`")
+    if not NAME.match(x["id"]):
+        out.append("id must be lowercase letters, digits and hyphens")
     if x["minutes"] < 0:
         out.append("minutes must not be negative")
     if t == "choice":
@@ -281,35 +282,55 @@ def snapshots(pid):
     return sorted(d for d in (HIST / pid).glob("*") if d.name.isdigit())
 
 
+def drop(d):
+    """Take a folder out of history in one step, then delete it."""
+    gone = d.with_name("partial")
+    shutil.rmtree(gone, ignore_errors=True)
+    os.replace(d, gone)
+    shutil.rmtree(gone)
+
+
 def snapshot(pid):
-    tmp = HIST / pid / "partial"
+    """Save the live files as "<time>.live". `settle` or `publish` drops the suffix or rolls back."""
+    tmp, to = HIST / pid / "partial", HIST / pid / f"{time.time_ns()}.live"
     shutil.rmtree(tmp, ignore_errors=True)
     tmp.mkdir(parents=True)
     replace(tmp, paper_dir(pid))
-    os.replace(tmp, HIST / pid / str(time.time_ns()))  # it counts only once it is whole
-    for old in snapshots(pid)[:-30]:
-        shutil.rmtree(old)
+    os.replace(tmp, to)
+    return to
+
+
+def settle(pid):
+    """Roll back a publish that was killed halfway. Call it with `one_writer` held."""
+    for snap in (HIST / pid).glob("*.live"):
+        replace(paper_dir(pid), snap)
+        drop(snap)
 
 
 def publish(pid, d, was):
     """Put a finished work folder live, unless the live paper changed since `was` was read."""
     with one_writer():
+        settle(pid)
         if contents(d) == was:
             return True
         if contents(paper_dir(pid)) != was:
             return False
-        snapshot(pid)
+        snap = snapshot(pid)
         replace(paper_dir(pid), d)
+        os.replace(snap, snap.with_suffix(""))  # from here on the change is live, and Undo can reach it
+        for old in snapshots(pid)[:-30]:
+            drop(old)
         return True
 
 
 def undo(pid):
     with one_writer():
+        settle(pid)
         snaps = snapshots(pid)
         if agent["busy"] == pid or not snaps:
             return False
         replace(paper_dir(pid), snaps[-1])
-        shutil.rmtree(snaps[-1])
+        drop(snaps[-1])
         return True
 
 
@@ -386,7 +407,9 @@ Do not give away the answer to an exercise he has not finished (state/{pid}.json
 
 MESSAGES
 {json.dumps(todo, ensure_ascii=False, indent=1)}"""
-    was, old = contents(paper_dir(pid)), check(pid)
+    with one_writer():
+        settle(pid)
+        was, old = contents(paper_dir(pid)), check(pid)
     with workspace(pid) as d:
         rep = d / "replies"
         shutil.rmtree(rep, ignore_errors=True)

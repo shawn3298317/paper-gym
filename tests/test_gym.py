@@ -130,23 +130,61 @@ class T(unittest.TestCase):
         self.assertEqual(gym.rev(A)["studio"], good)
         self.assertTrue(gym.undo(A)); self.assertEqual((gym.LIB / A / "studio.json").read_bytes(), was)
 
-    def test_undo_never_uses_a_snapshot_that_was_cut_short(self):
-        was, real = tree(gym.LIB / A), gym.os.replace
-        for n in range(len(gym.light(gym.LIB / A)) + 1):
+    def killed_at_every_step(self, action):
+        """Run `action` once per file operation, killed at that operation. Yields after each kill, then stops when it completes."""
+        ops = [(gym.os, "replace"), (gym.os, "unlink"), (gym.os, "rmdir"), (gym.shutil, "copyfile"), (pathlib.Path, "unlink")]
+        real = {o: getattr(*o) for o in ops}
+        for n in range(200):
             left = [n]
 
-            def dies(*a):
-                if not left[0]:
-                    raise KeyboardInterrupt
-                left[0] -= 1; real(*a)
-            gym.os.replace = dies
+            def dying(f):
+                def run(*a, **k):
+                    if not left[0]:
+                        raise KeyboardInterrupt
+                    left[0] -= 1; return f(*a, **k)
+                return run
+            for o in ops:
+                setattr(*o, dying(real[o]))
             try:
-                gym.snapshot(A)
+                action(); finished = True
             except KeyboardInterrupt:
-                pass
+                finished = False
             finally:
-                gym.os.replace = real
-            self.assertFalse(gym.rev(A)["undo"]); self.assertFalse(gym.undo(A)); self.assertEqual(tree(gym.LIB / A), was)
+                for o in ops:
+                    setattr(*o, real[o])
+            yield n
+            if finished:
+                return
+        self.fail("never finished")
+
+    def two_versions(self):
+        """Live is version 2. History holds version 1, which had one visual more."""
+        v1 = gym.contents(gym.LIB / A)
+        snap = gym.snapshot(A); snap.rename(snap.with_suffix(""))
+        edit(A, lambda s, x: (s.update(short="TWO"), [e.pop("visual", None) for e in s["exercises"]]))
+        shutil.rmtree(gym.LIB / A / "visuals")
+        return v1, gym.contents(gym.LIB / A)
+
+    def test_a_killed_undo_can_be_repeated_and_ends_right(self):
+        reset(); v1, v2 = self.two_versions()
+        for n in self.killed_at_every_step(lambda: gym.undo(A)):
+            with self.subTest(n):
+                gym.undo(A); self.assertEqual(gym.contents(gym.LIB / A), v1)
+                self.assertFalse(gym.undo(A)); self.assertEqual(gym.contents(gym.LIB / A), v1)
+            reset(); self.two_versions()
+
+    def test_a_killed_publish_is_rolled_back_or_complete(self):
+        v1 = gym.contents(gym.LIB / A); draft = TMP / "draft"
+        shutil.rmtree(draft, ignore_errors=True); shutil.copytree(gym.LIB / A, draft)
+        s = json.loads((draft / "studio.json").read_text()); s["short"] = "NEW"; (draft / "studio.json").write_text(json.dumps(s))
+        (draft / "visuals" / "band.js").write_text("function mount(el, gym) {} // new")
+        v2 = gym.contents(draft)
+        for n in self.killed_at_every_step(lambda: gym.publish(A, draft, v1)):
+            with self.subTest(n):
+                self.assertEqual(gym.check(A).broken, [])
+                gym.settle(A); now = gym.contents(gym.LIB / A); self.assertIn(now, (v1, v2))
+                self.assertEqual(gym.undo(A), now == v2); self.assertEqual(gym.contents(gym.LIB / A), v1)
+            reset()
 
     def test_plain_answer_stands_when_i_edit_the_paper_meanwhile(self):
         with during_run(lambda: edit(A, lambda s, x: s.update(short="MINE"))):
@@ -238,6 +276,8 @@ class T(unittest.TestCase):
             "minutes": lambda s, x: x["stall"].update(minutes=float("nan")),
             "minutes ": lambda s, x: x["stall"].update(minutes="<b>4</b>"),
             "id": lambda s, x: x["stall"].update(id="constructor"),
+            "node id": lambda s, x: x["map"]["nodes"][0].update(id="constructor"),
+            "check id": lambda s, x: s.update(check=[{"id": "constructor", "q": "q"}]),
             "intro": lambda s, x: x["stall"].update(intro=["x"]),
             "hints": lambda s, x: x["credit"].update(hints=3),
             "tol": lambda s, x: x["credit"].update(tol=float("inf")),
