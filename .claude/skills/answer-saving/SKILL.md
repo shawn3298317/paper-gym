@@ -19,11 +19,11 @@ Yes, if it touches any of these:
 | `player/index.html` | the `pagehide` and `hashchange` listeners, the 2-second poll, the `again` click, the `w` and `k` inputs |
 | `gym.py` | the `("PUT", "state")` branch in `App.go` |
 
-**Last confirmed in step with the code:** `214590c17f60c1565ca55f209c6d64f459264d65`
+**Last confirmed in step with the code:** `38d8ad84aa79b0e273d220d1ba9a381563d2c9c4`
 
 See what changed since then:
 
-    git diff 214590c17f60c1565ca55f209c6d64f459264d65 -- player/index.html gym.py
+    git diff 38d8ad84aa79b0e273d220d1ba9a381563d2c9c4 -- player/index.html gym.py
 
 If git does not know that commit, treat the check as out of step and follow "Update the check".
 
