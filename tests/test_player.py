@@ -1,0 +1,169 @@
+"""Drives the player in a real browser. Skipped when Playwright is missing. Run: python3 tests/test_player.py"""
+import json, os, pathlib, shutil, socket, subprocess, sys, tempfile, threading, time, unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+try:
+    from playwright.sync_api import sync_playwright
+except ImportError:
+    sync_playwright = None
+SRC = pathlib.Path(__file__).resolve().parent.parent
+A = "2607.07508"
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0)); return s.getsockname()[1]
+
+
+@unittest.skipUnless(sync_playwright, "needs `pip install playwright` and `playwright install chromium`")
+class Player(unittest.TestCase):
+    isolated = True
+
+    def setUp(self):
+        self.root = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root)
+        for name in ("gym.py", "player", "library"):
+            (shutil.copytree if (SRC / name).is_dir() else shutil.copy)(SRC / name, self.root / name)
+        self.port, self.srv = free_port(), None
+        self.start(); self.addCleanup(self.stop)
+        pw = sync_playwright().start(); self.addCleanup(pw.stop)
+        self.browser = pw.chromium.launch(args=["--site-per-process"] if self.isolated else [])  # desktop Chrome isolates sites by default
+        self.addCleanup(self.browser.close)
+        self.context = self.browser.new_context()
+
+    def start(self):
+        env = {**os.environ, "GYM_ROOT": str(self.root), "GYM_PORT": str(self.port)}
+        self.srv = subprocess.Popen([sys.executable, str(self.root / "gym.py"), "up", "--no-agent"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        for _ in range(100):
+            with socket.socket() as s:
+                if s.connect_ex(("127.0.0.1", self.port)) == 0:
+                    return
+            time.sleep(.05)
+
+    def stop(self):
+        self.srv.terminate(); self.srv.wait()
+
+    def open(self, at=None):
+        p = self.context.new_page(); p.set_default_timeout(4000)
+        p.goto(f"http://localhost:{self.port}/#{A}"); p.wait_for_selector("#nav button")
+        if at:
+            p.click(f"[data-go={at}]")
+        return p
+
+    def saved(self, key="a"):
+        f = self.root / "state" / f"{A}.json"
+        return json.loads(f.read_text()).get(key, {}) if f.exists() else {}
+
+    def until(self, ok, seconds=6):
+        end = time.time() + seconds
+        while time.time() < end:
+            if ok():
+                return True
+            time.sleep(.1)
+        return False
+
+    def edit(self, change):
+        f = self.root / "library" / A / "studio.json"
+        s = json.loads(f.read_text()); change({x["id"]: x for x in s["exercises"]}, s); f.write_text(json.dumps(s))
+
+    def visual(self, js):
+        (self.root / "library" / A / "visuals" / "test.js").write_text(js)
+        self.edit(lambda x, s: s["exercises"].insert(0, {"id": "test", "type": "visual", "visual": "test", "title": "Test", "minutes": 1}))
+
+    def test_two_tabs_keep_both_answers(self):
+        a, b = self.open("judge"), self.open("credit")
+        b.fill("#num", "0.47"); b.click("[data-num]")
+        self.assertTrue(self.until(lambda: "credit" in self.saved()))
+        a.fill("#r0", "one backbone")
+        self.assertTrue(self.until(lambda: self.saved().get("judge", {}).get("v", {}).get("r0") == "one backbone"))
+        self.assertIn("credit", self.saved()); self.assertEqual(a.input_value("#r0"), "one backbone")
+
+    def test_answer_given_while_the_server_is_down_is_saved_later(self):
+        p = self.open("judge"); self.stop()
+        p.fill("#r0", "kept"); p.wait_for_selector("text=Not saved yet")
+        self.start()
+        self.assertTrue(self.until(lambda: self.saved().get("judge", {}).get("v") == {"r0": "kept"}))
+        p.wait_for_selector("text=min in")
+
+    def test_answer_survives_leaving_while_the_server_is_down(self):
+        for leave in (lambda p: p.click("[data-home]"), lambda p: p.close()):
+            p = self.open("judge"); self.stop(); text = f"kept {time.time()}"
+            p.fill("#r0", text); p.wait_for_selector("text=Not saved yet"); leave(p); self.start()
+            p = self.open("judge")
+            self.assertEqual(p.input_value("#r0"), text)
+            self.assertTrue(self.until(lambda: self.saved()["judge"]["v"]["r0"] == text)); p.close()
+
+    def test_reworded_explanation_keeps_the_answer(self):
+        p = self.open("judge"); p.fill("#r0", "mine"); self.until(lambda: "judge" in self.saved()); p.close()
+        self.edit(lambda x, s: x["judge"]["claims"][0].update(why="Better wording."))
+        p = self.open("judge")
+        self.assertEqual(p.input_value("#r0"), "mine"); self.assertEqual(p.locator("text=This question changed").count(), 0)
+
+    def test_changed_question_never_deletes_the_old_answer(self):
+        p = self.open("judge"); p.fill("#r0", "mine"); self.until(lambda: "judge" in self.saved()); p.close()
+        self.edit(lambda x, s: x["judge"]["claims"][0].update(text="Another claim."))
+        p = self.open("judge"); p.wait_for_selector("text=This question changed")
+        p.type("#r0", "new"); p.click("[data-earlier]")
+        self.assertEqual(p.input_value("#r0"), "mine")
+
+    def test_answers_stamped_by_the_first_version_still_count(self):
+        sys.path.insert(0, str(SRC)); import gym
+        x = next(x for x in json.loads((SRC / "library" / A / "studio.json").read_text())["exercises"] if x["id"] == "judge")
+        (self.root / "state").mkdir(exist_ok=True)
+        (self.root / "state" / f"{A}.json").write_text(json.dumps({"n": 1, "a": {"judge": {"sig": gym.first_signature(x), "v": {"r0": "mine"}}}}))
+        self.assertEqual(self.open("judge").input_value("#r0"), "mine")
+
+    def test_chatty_visual_does_not_hold_up_saving(self):
+        self.visual("function mount(el, gym) { setInterval(() => gym.save(Math.random()), 50) }")
+        self.open("test")
+        self.assertTrue(self.until(lambda: "test" in self.saved(), 3))
+
+    def test_visual_cannot_reach_the_network(self):
+        hits = []
+
+        class Sink(BaseHTTPRequestHandler):
+            def do_GET(self): hits.append(self.path); self.send_response(200); self.end_headers()
+            def log_message(self, *a): pass
+        sink = ThreadingHTTPServer(("127.0.0.1", 0), Sink); threading.Thread(target=sink.serve_forever, daemon=True).start()
+        self.addCleanup(sink.server_close); self.addCleanup(sink.shutdown)
+        url = f"http://127.0.0.1:{sink.server_address[1]}/leak"
+        for js in (f"location.href = '{url}'", f"fetch('{url}').catch(() => {{}})", f"new Image().src = '{url}'", f"document.head.insertAdjacentHTML('beforeend', '<meta http-equiv=refresh content=\"0;url={url}\">')"):
+            shutil.copy(SRC / "library" / A / "studio.json", self.root / "library" / A)
+            self.visual(f"function mount(el, gym) {{ el.textContent = 'x'; {js} }}")
+            p = self.open("test"); p.wait_for_timeout(700); p.close()
+        self.assertEqual(hits, [])
+
+    def test_looping_visual_is_removed_and_the_page_keeps_working(self):
+        self.visual("function mount(el, gym) { el.textContent = 'x'; setTimeout(() => { for (;;); }, 300) }")
+        p = self.open("test"); p.wait_for_selector("text=This visual stopped working", timeout=15000)
+        self.assertEqual(p.locator("iframe").count(), 0)
+        p.click("[data-go=credit]"); self.assertIn("Pass credit", p.inner_text("h1"))
+
+    def test_blindspots_list_what_was_missed(self):
+        p = self.open("credit"); p.fill("#num", "9"); p.click("[data-num]"); p.fill("#num", "0.47"); p.click("[data-num]")
+        p.click('[data-go="@end"]'); self.assertIn("Pass credit", p.inner_text("#main"))
+        p.click("[data-go=credit]"); p.click("[data-again]"); p.fill("#num", "0.47"); p.click("[data-num]"); p.click("[data-shown]")
+        p.click('[data-go="@end"]'); self.assertNotIn("Pass credit", p.inner_text("#main"))
+
+
+@unittest.skipUnless(sync_playwright, "needs Playwright")
+class SharedProcess(Player):
+    """A browser without site isolation: a looping visual takes the page with it."""
+    isolated = False
+
+    def test_page_opens_again_after_a_visual_froze_it(self):
+        self.visual("function mount(el, gym) { el.textContent = 'x'; setTimeout(() => { for (;;); }, 800) }")
+        profile = self.root / "profile"; pw = self.browser.browser_type
+        c = pw.launch_persistent_context(str(profile)); p = c.new_page(); p.set_default_timeout(4000)
+        p.goto(f"http://localhost:{self.port}/#{A}"); p.click("[data-go=test]"); p.wait_for_timeout(500)
+        time.sleep(4)
+        q = c.new_page(); q.set_default_timeout(8000)
+        q.goto(f"http://localhost:{self.port}/#{A}"); q.wait_for_selector("text=froze the page last time")
+        q.click("[data-go=credit]"); self.assertIn("Pass credit", q.inner_text("h1"))
+        os.system(f"pkill -9 -f {profile}")
+
+
+for name in [n for n in dir(Player) if n.startswith("test_")]:
+    setattr(SharedProcess, name, None)
+
+if __name__ == "__main__":
+    unittest.main()
