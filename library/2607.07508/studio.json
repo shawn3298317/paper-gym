@@ -40,7 +40,8 @@
      "where": "Section 3, Figure 2"
     }
    ],
-   "next": "The group average was doing a job. What replaces it?"
+   "next": "The group average was doing a job. What replaces it?",
+   "parked": true
   },
   {
    "id": "field",
@@ -89,7 +90,8 @@
     {
      "where": "Sections 5.1 and 5.2"
     }
-   ]
+   ],
+   "parked": true
   },
   {
    "id": "map",
@@ -131,7 +133,7 @@
      "title": "Value model",
      "sub": "2 updates per policy step",
      "receives": "The trajectory, scored token by token.",
-     "does": "Predicts the return, replacing the group average as the baseline. Its attention weights stay frozen.",
+     "does": "Predicts the return, replacing the group average as the baseline. Its attention weights stay frozen. The paper calls pretraining it on more data essential, and does not give the amount.",
      "passes": "V at each action’s first and last token."
     },
     {
@@ -141,7 +143,7 @@
      "sub": "Action to action",
      "receives": "Rewards and critic values.",
      "does": "Bridges from the last token of one action to the first token of the next, passing over tool output.",
-     "passes": "One advantage per token."
+     "passes": "One advantage per action token."
     },
     {
      "id": "mask",
@@ -167,7 +169,7 @@
      "title": "Weight sync",
      "sub": "Back to rollouts",
      "receives": "New policy weights.",
-     "does": "Refreshes the rollout side. My inference: the parts I read do not describe this component.",
+     "does": "Refreshes the rollout side. The paper does not say how. It says only that the rollout engines may update several times during one trajectory.",
      "passes": "A fresher rollout policy, still slightly behind."
     }
    ],
@@ -189,6 +191,9 @@
     },
     {
      "where": "Equations 1 to 5"
+    },
+    {
+     "where": "Section 3.2, value pretraining and frozen attention"
     }
    ],
    "next": "One box throws tokens away on purpose. Why is that better than shrinking them?"
@@ -242,7 +247,7 @@
      ],
      "answer": 0,
      "eq": "loss = − stop_grad( f(r) ) · A · log π_now",
-     "why": "Differentiating through f(r) adds the term r · log π · A · ∇log π. As extracted, Eq. 1 shows no stop-gradient mark, so check that line in the paper."
+     "why": "Differentiating through f(r) adds the term r · log π · A · ∇log π. The paper never mentions a stop-gradient, in Equations 1 to 3 or in the text. Holding f(r) constant is our reading, because it gives the gradient that the paper describes."
     }
    ],
    "evidence": [
@@ -330,7 +335,7 @@
      "max": 100
     }
    ],
-   "after": "Dropping the critic hurts most by far. Unfreezing its attention costs 6.7 points, which the paper links to unstable critic gradients.",
+   "after": "On AIME 2025, dropping the critic hurts most by far. Unfreezing its attention costs 6.7 points, and updating it once costs 2.3. On BeyondAIME those two swap: 0.3 points for unfreezing, 74.8 to 74.5, and 5.0 for one update, 74.8 to 69.8. One benchmark is not a ranking. The authors trace the unfreezing loss to unstable gradients in the attention layers.",
    "evidence": [
     {
      "where": "Section 4.3, Table 3"
@@ -339,7 +344,25 @@
      "where": "Section 4.4, Table 4"
     }
    ],
-   "next": "Now be the reviewer. Which headline would you strike out?"
+   "next": "The scores are in. Which headline claims survive them? Reviewer 2 is waiting under Parked.",
+   "derived": [
+    {
+     "value": 6.7,
+     "from": "97.3 - 90.6"
+    },
+    {
+     "value": 2.3,
+     "from": "97.3 - 95.0"
+    },
+    {
+     "value": 0.3,
+     "from": "74.8 - 74.5"
+    },
+    {
+     "value": 5.0,
+     "from": "74.8 - 69.8"
+    }
+   ]
   },
   {
    "id": "judge",
@@ -351,7 +374,7 @@
     {
      "text": "SAO clearly beats GRPO on real coding tasks.",
      "verdict": 1,
-     "why": "29.8 against 27.0 on SWE-bench Verified. That is about 14 of 500 tasks, and the standard error on each score is about 2 points. One backbone. I saw no run-to-run spread reported for this table."
+     "why": "29.8 against 27.0 on SWE-bench Verified, where GRPO already has SAO's mask. That is about 14 of 500 tasks, and the standard error on each score is about 2 points. One backbone. Table 2 gives single values, with no spread and no number of runs. Only the math scores are averaged over repeated evaluations."
     },
     {
      "text": "A learned critic matters; a simple running average will not do.",
@@ -361,7 +384,7 @@
     {
      "text": "SAO is 13 points better than GRPO at math.",
      "verdict": 1,
-     "why": "That compares against plain GRPO, scored before it collapsed near step 160. GRPO with the same masking gets 93.5 on AIME 2025, so the fair gap is 3.8."
+     "why": "The paper reports 97.3 for SAO and 84.2 for plain GRPO on AIME 2025, a gap of 13.1. Plain GRPO has no mask and collapsed near step 160. GRPO with the same mask gets 93.5, so the controlled gap is 3.8."
     },
     {
      "text": "SAO can adapt a live product to changing users.",
@@ -371,10 +394,30 @@
    ],
    "evidence": [
     {
-     "where": "Tables 1, 2 and 4"
+     "where": "Table 1, math"
     },
     {
-     "where": "Section 4.5"
+     "where": "Table 2, SWE-bench Verified"
+    },
+    {
+     "where": "Table 4, ablations"
+    },
+    {
+     "where": "Section 4.2, the GRPO collapse"
+    },
+    {
+     "where": "Section 4.5, the online simulation"
+    }
+   ],
+   "parked": true,
+   "derived": [
+    {
+     "value": 13.1,
+     "from": "97.3 - 84.2"
+    },
+    {
+     "value": 3.8,
+     "from": "97.3 - 93.5"
     }
    ]
   },
@@ -386,7 +429,7 @@
    "parked": true,
    "intro": "Both bodies are short. The tests check both sides of the band and credit over three actions.",
    "stub": "import numpy as np\n\ndef sao_weights(logp, logp_roll, eps_l, eps_h):\n    \"\"\"Per-token f(r): r inside the band, 0 outside.\"\"\"\n    ...\n\ndef skip_obs_gae(rewards, v_first, v_last, gamma, lam):\n    \"\"\"One advantage per action. Value after the end is 0.\"\"\"\n    ...\n",
-   "tests": "w = sao_weights(np.log([1.0, 0.1, 3.9, 5.0]), np.zeros(4), 0.8, 3.0)\nassert np.allclose(w, [1.0, 0.0, 3.9, 0.0])          # masked, not clipped to 4.0\na = skip_obs_gae([0, 0, 1], [0.4, 0.7, 0.8], [0.5, 0.6, 0.9], 1.0, 0.9)\nassert np.allclose(a, [0.461, 0.29, 0.1])            # last action: 1 - 0.9\nprint(\"both pass\")",
+   "tests": "w = sao_weights(np.log([1.0, 0.1, 3.9, 5.0]), np.zeros(4), 0.8, 3.0)\nassert np.allclose(w, [1.0, 0.0, 3.9, 0.0])          # masked, not clipped to 4.0\na = skip_obs_gae([0, 0, 1], [0.4, 0.7, 0.8], [0.5, 0.6, 0.9], 1.0, 0.9)\nassert np.allclose(a, [0.461, 0.29, 0.1])            # last action: 1 - 0.9\nb = skip_obs_gae([0, 1], [0.4, 0.7], [0.5, 0.6], 0.5, 0.9)\nassert np.allclose(b, [0.03, 0.4])                   # gamma discounts both the value and the credit\nprint(\"both pass\")",
    "reference": "import numpy as np\n\ndef sao_weights(logp, logp_roll, eps_l, eps_h):\n    r = np.exp(logp - logp_roll)\n    return np.where((r > 1 - eps_l) & (r < 1 + eps_h), r, 0.0)\n\ndef skip_obs_gae(rewards, v_first, v_last, gamma, lam):\n    n, adv, nxt = len(rewards), np.zeros(len(rewards)), 0.0\n    for i in reversed(range(n)):\n        v_next = v_first[i + 1] if i + 1 < n else 0.0\n        delta = rewards[i] + gamma * v_next - v_last[i]\n        adv[i] = nxt = delta + gamma * lam * nxt\n    return adv",
    "evidence": [
     {
@@ -438,7 +481,7 @@
      "title": "Value model",
      "sub": "2 updates per policy step",
      "receives": "The trajectory, scored token by token.",
-     "does": "Predicts the return, replacing the group average as the baseline. Its attention weights stay frozen.",
+     "does": "Predicts the return, replacing the group average as the baseline. Its attention weights stay frozen. The paper calls pretraining it on more data essential, and does not give the amount.",
      "passes": "V at each action’s first and last token."
     },
     {
@@ -448,7 +491,7 @@
      "sub": "Action to action",
      "receives": "Rewards and critic values.",
      "does": "Bridges from the last token of one action to the first token of the next, passing over tool output.",
-     "passes": "One advantage per token."
+     "passes": "One advantage per action token."
     },
     {
      "id": "mask",
@@ -474,7 +517,7 @@
      "title": "Weight sync",
      "sub": "Back to rollouts",
      "receives": "New policy weights.",
-     "does": "Refreshes the rollout side. My inference: the parts I read do not describe this component.",
+     "does": "Refreshes the rollout side. The paper does not say how. It says only that the rollout engines may update several times during one trajectory.",
      "passes": "A fresher rollout policy, still slightly behind."
     }
    ],
