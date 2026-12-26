@@ -287,17 +287,18 @@ class T(unittest.TestCase):
             "stall: no evidence listed": lambda: edit(A, lambda s, x: x["stall"].pop("evidence")),
             "stall: quote not found": lambda: edit(A, lambda s, x: x["stall"]["evidence"][0].update(quote="never said this")),
             "stall: keep quotes to 25 words": lambda: edit(A, lambda s, x: x["stall"]["evidence"][0].update(quote="a " * 26)),
+            "stall: keep quotes to 25 words, and": lambda: edit(A, lambda s, x: x["stall"]["evidence"][0].update(quote="...")),
             "bet: 94.1 does not appear": lambda: edit(A, lambda s, x: x["bet"]["items"][0].update(actual=94.1)),
             "judge: 28.8 does not appear": lambda: edit(A, lambda s, x: x["judge"]["claims"][0].update(why="28.8 against 27.0")),
             "stall: 41% does not appear": lambda: edit(A, lambda s, x: x["stall"].update(why="It wastes 41% of the time.")),
             "apply: 12.5 does not appear": lambda: edit(A, lambda s, x: x["apply"].update(reference="It got 12.5.")),
             "claims.json is missing": lambda: (gym.LIB / A / "claims.json").unlink(),
             "claims.json is not valid JSON": lambda: (gym.LIB / A / "claims.json").write_text("{"),
-            "claims must not be empty": lambda: self.claims([]),
-            "claims must be a list": lambda: self.claims({}),
-            "claims[0].quote is missing": lambda: self.claims([{k: v for k, v in good.items() if k != "quote"}]),
-            "claims[0]: strength must be": lambda: self.claims([{**good, "strength": "strong"}]),
-            "claims[0]: quote not found": lambda: self.claims([{**good, "quote": "never said this"}]),
+            "claims must be a list with": lambda: self.claims([]),
+            "claims must be a list with ": lambda: self.claims({}),
+            "claim 'c': claim.quote is missing": lambda: self.claims([{k: v for k, v in good.items() if k != "quote"}]),
+            "claim 'c': strength must be": lambda: self.claims([{**good, "strength": "strong"}]),
+            "claim 'c': quote not found": lambda: self.claims([{**good, "quote": "never said this"}]),
         }
         for want, damage in cases.items():
             with self.subTest(want):
@@ -311,6 +312,27 @@ class T(unittest.TestCase):
             self.assertTrue(any("text.md is missing" in m for m in w)); self.assertTrue(any("has no quote" in m for m in w))
             self.proven_paper()
             self.assertEqual(call("GET", f"/api/papers/{A}")[1]["warnings"], [])
+
+    def test_unquoted_edit_is_refused_only_when_there_is_a_text_to_quote(self):
+        ask("ADD"); self.assertEqual(last()["from"], "claude")
+        reset(); self.proven_paper()
+        ask("ADD"); self.assertEqual(last()["from"], "error"); self.assertIn("has no quote", last()["text"])
+
+    def test_adding_a_claim_does_not_blame_the_old_ones(self):
+        old = [{"claim": "one", "where": "1", "strength": "weak"}]
+        self.claims(old); before = gym.check(A)
+        self.claims([{"claim": "two", "where": "1", "strength": "weak", "quote": "x"}, *old])
+        self.assertEqual(gym.added(before, gym.check(A), True), [])
+
+    def test_numbers_must_match_in_full(self):
+        text = "It cost 1,000 steps at .05, a change of \u22123.2, from 50% to 93.5%. The score was 95.0."
+        for n in ("1000", "0.05", "3.2", "-3.2", "50", "93.5", "93.50", "95"):
+            self.assertTrue(gym.in_paper(n, text), n)
+        for n in ("5", "93", "100", "1", "9.5", "3.5"):
+            self.assertFalse(gym.in_paper(n, text), n)
+
+    def test_quotes_match_across_pdf_ligatures(self):
+        self.assertEqual(gym.quote_faults("an efficient fix", "an e\ufb03cient \ufb01x"), [])
 
     def test_size_limits_are_reported_but_do_not_block(self):
         self.proven_paper()
@@ -367,6 +389,12 @@ class T(unittest.TestCase):
         with server() as call:
             self.assertEqual({p["id"]: p["done"] for p in call("GET", "/api/papers")[1]}[B], 1)
         f.unlink()
+
+    def test_stamps_never_change_for_the_same_question(self):
+        """A new stamp format marks every saved answer as out of date."""
+        x = {"type": "judge", "claims": [{"text": "a", "verdict": 1, "why": "b"}]}
+        self.assertEqual(gym.signature(x), "2-970912aaac")
+        self.assertEqual(gym.signature({"type": "choice", "q": "a", "options": ["b", "c"], "answer": 0, "why": "d"}), "2-345bdccf9b")
 
     def test_bad_ids(self):
         for i in ("../x", "a/b", "", ".."):
