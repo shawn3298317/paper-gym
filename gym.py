@@ -588,7 +588,7 @@ class App(BaseHTTPRequestHandler):
                     return self.send(409, old)
                 body.pop("base", None)
                 body["n"] = old.get("n", 0) + 1
-                write_atomic(STATE / f"{pid}.json", json.dumps(body, ensure_ascii=False, indent=1))
+                write_atomic(STATE / f"{pid}.json", json.dumps(body, indent=1))
             return self.send(200, {"n": body["n"]})
         if key == ("POST", "messages") and isinstance(body, dict) and str(body.get("text", "")).strip():
             kind = body.get("kind") if body.get("kind") in ("ask", "change", "visual") else "ask"

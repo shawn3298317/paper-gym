@@ -90,6 +90,48 @@ class Player(unittest.TestCase):
         self.until(lambda: False, 3)
         self.assertEqual(self.reason(), "second")
 
+    def reopened(self):
+        p = self.open("judge"); self.until(lambda: False, 1.5); return p.input_value("#r0")
+
+    def test_leftover_copy_of_a_closed_tab_never_beats_a_newer_answer(self):
+        for text in (None, "draft"):  # tab A clears, or types a draft, and closes before its save is confirmed
+            with self.subTest(text):
+                a = self.open("judge"); self.type_reason(a, "first"); a.click("[data-go=judge]"); self.until(lambda: False, 1)
+                b = self.open("judge")
+                a.click("[data-again]") if text is None else a.fill("#r0", text); a.goto("about:blank"); a.close()
+                self.until(lambda: self.reason() == text)
+                self.type_reason(b, "final"); b.close()
+                self.assertEqual(self.reopened(), "final"); self.assertEqual(self.reason(), "final")
+                (self.root / "state" / f"{A}.json").unlink()
+
+    def test_offline_draft_of_a_closed_tab_stays_reachable(self):
+        a, b = self.open("judge"), self.open("judge"); self.stop()
+        a.fill("#r0", "draft"); a.wait_for_selector("text=Not saved yet"); a.close(); self.start()
+        self.type_reason(b, "final"); b.close(); p = self.open("judge")
+        self.assertEqual(p.input_value("#r0"), "final"); p.click("[data-earlier]"); self.assertEqual(p.input_value("#r0"), "draft")
+
+    def test_a_tab_removes_only_the_copies_it_has_saved(self):
+        a = self.open("judge"); self.stop(); a.fill("#r0", "one"); a.wait_for_selector("text=Not saved yet")
+        self.start(); a.evaluate("Object.defineProperty(document, 'hidden', {value: true})")
+        b = self.open("judge"); a.fill("#r0", "one two")
+        self.assertTrue(self.until(lambda: self.reason() in ("one", "one two"))); a.close(); b.close()
+        self.assertEqual(self.reopened(), "one two")
+
+    def test_seeing_another_tabs_answer_first_is_not_a_conflict(self):
+        a = self.open("judge"); self.type_reason(a, "first"); b = self.open("judge"); self.type_reason(b, "second"); a.click("[data-go=credit]")
+        self.until(lambda: False, 1.5); self.assertEqual(self.reason(), "second"); self.assertNotIn("old", self.saved()["judge"])
+
+    def test_half_an_emoji_does_not_stop_saving(self):
+        self.visual("function mount(el, gym) { gym.save('nice \\ud83d') }")
+        p = self.open("test"); self.assertTrue(self.until(lambda: "test" in self.saved()))
+        p.click("[data-go=judge]"); self.type_reason(p, "中文")
+
+    def test_renamed_visual_can_be_answered_again(self):
+        self.visual("function mount(el, gym) { gym.answer(1) }"); p = self.open("test"); self.assertTrue(self.until(lambda: "test" in self.saved())); p.close()
+        shutil.copy(self.root / "library" / A / "visuals" / "test.js", self.root / "library" / A / "visuals" / "test2.js")
+        was = self.saved()["test"]["sig"]; self.edit(lambda x, s: x["test"].update(visual="test2"))
+        self.open("test"); self.assertTrue(self.until(lambda: self.saved()["test"]["sig"] != was))
+
     def test_work_from_one_paper_never_lands_in_another(self):
         shutil.copytree(self.root / "library" / A, self.root / "library" / "other")
         f = self.root / "library" / "other" / "studio.json"; s = json.loads(f.read_text()); s["id"] = "other"; f.write_text(json.dumps(s))

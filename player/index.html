@@ -26,28 +26,36 @@ iframe{width:100%;border:0;display:block;min-height:80px}.warn{background:var(--
 {
 const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)],E=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const api=async(p,m='GET',b)=>{const r=await fetch('/api/papers'+p,{method:m,headers:{'X-Gym':'1','Content-Type':'application/json'},body:b===undefined?undefined:JSON.stringify(b)});const j=await r.json();if(!r.ok&&r.status!==409)throw Error(j.error||r.status);return{ok:r.ok,j}};
-let P=null,S={},T=[],R={},pid='',cur='',pick=null,look={},timer=null,saving=Promise.resolve(),base={},dirty=0,stashed=[],act=Date.now(),draftKind='ask',replyTo=null,offline=false;
+let P=null,S={},T=[],R={},pid='',cur='',pick=null,look={},timer=null,saving=Promise.resolve(),seen={n:0,at:{}},dirty=0,stashed=[],act=Date.now(),draftKind='ask',replyTo=null,offline=false;
 const VERDICT=['Supported','Weak','Not tested'];
 const ex=id=>P.exercises.find(x=>x.id===id),A=id=>(S.a[id]&&S.a[id].v)||{},stale=x=>S.a[x.id]&&S.a[x.id].sig!==x.sig;
-const MAPS=['a','done','park','check','log'],TAB=Math.random().toString(36).slice(2),copy=o=>JSON.parse(JSON.stringify(o)),same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+const MAPS=['a','done','park','check'],TAB=Math.random().toString(36).slice(2),copy=o=>JSON.parse(JSON.stringify(o)),same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 // One form for every copy of the state, so that a difference between two copies is always something the student did.
 // The first version stamped wording too, so its stamps cannot tell what changed, and they count as current.
-const norm=o=>{for(const k of MAPS)o[k]=o[k]||{};if(P)for(const x of P.exercises){const e=o.a[x.id];if(x.parked&&!e&&!(x.id in o.park))o.park[x.id]=1;if(e&&!e.sig.startsWith('2-'))e.sig=x.sig}return o};
+const norm=o=>{for(const k of[...MAPS,'log','at'])o[k]=o[k]||{};if(P)for(const x of P.exercises){const e=o.a[x.id];if(x.parked&&!e&&!(x.id in o.park))o.park[x.id]=1;if(e&&!e.sig.startsWith('2-'))e.sig=x.sig}return o};
 const olds=(...l)=>[...new Map(l.filter(v=>v&&Object.keys(v).length).map(v=>[JSON.stringify(v),v])).values()];
-// Apply what changed between `from` and `mine` on top of `theirs`. If both changed one answer, both versions are kept.
-function merge(mine,from,theirs){const out={...theirs,cur:mine.cur};for(const k of MAPS){const m=mine[k]||{},f=from[k]||{},t=theirs[k]||{},o=out[k]={...t};
- for(const i of new Set([...Object.keys(m),...Object.keys(f)])){if(same(m[i],f[i])||same(m[i],t[i]))continue;const both=t[i]!==undefined&&!same(t[i],f[i]);
-  if(!(i in m)){if(!both)delete o[i]}else if(k==='log')o[i]=Math.max(m[i],t[i]||0);else if(both&&k==='a')o[i]={...m[i],old:olds(t[i].v,...(m[i].old||[]),...(t[i].old||[]))};else if(both&&k==='check'&&!m[i].startsWith(t[i]))o[i]=t[i].startsWith(m[i])?t[i]:t[i]+'\n'+m[i];else o[i]=m[i]}}return out}
+// Every write is stamped with its time in S.at, a clear included. `seen.at` holds the stamps at the last save or load.
+const touch=(k,i)=>S.at[k+'/'+i]=Math.max(Date.now(),(S.at[k+'/'+i]||0)+.5);
+const set=(k,i,v)=>{if(v===undefined)delete S[k][i];else S[k][i]=v;touch(k,i)};
+// Bring the unsaved writes in `mine` into `theirs`. A write replaces what it had seen. If neither side had seen the
+// other's, the later one wins, the loser joins the earlier answers, and a clear never removes an answer.
+// A merged entry gets its own stamp, a random part of a millisecond later, so that no two versions share one.
+function merge(mine,known,theirs){const out={...copy(theirs),cur:mine.cur};for(const d in mine.log)out.log[d]=Math.max(mine.log[d],out.log[d]||0);
+ for(const key in mine.at){const c=key.indexOf('/'),k=key.slice(0,c),i=key.slice(c+1),mt=mine.at[key],tt=theirs.at[key]||0,kt=known[key]||0,m=mine[k][i],t=theirs[k][i];
+  if(mt===kt||mt===tt&&same(m,t))continue;out.at[key]=Math.max(mt,tt);if(same(m,t))continue;let v=m;out.at[key]=mt;
+  if(tt!==kt){const won=t===undefined||m!==undefined&&mt>tt,l=won?t:m;v=won?m:t;if(l!==undefined&&k==='a')v={...v,old:olds(l.v,...(v.old||[]),...(l.old||[])).filter(o=>!same(o,v.v))};if(l&&k==='check'&&!v.includes(l))v=l+'\n'+v;out.at[key]=(v===undefined?Math.max(mt,tt):won?mt:tt)+Math.random()/2}
+  if(v===undefined)delete out[k][i];else out[k][i]=v}return out}
+const adopt=(mine,known,theirs)=>{S=merge(mine,known,theirs);for(const x of P.exercises)if(isDone(x))S.done[x.id]=1;else if(!S.a[x.id])delete S.done[x.id]};
 // Unsaved work also sits in this browser until the server has it.
-function stash(){try{const k=`gym:${pid}:${TAB}`;if(dirty)localStorage.setItem(k,JSON.stringify({S,base}));else for(const o of[k,...stashed.splice(0)])localStorage.removeItem(o)}catch(e){}}
-function unstash(){try{stashed=Object.keys(localStorage).filter(k=>k.startsWith(`gym:${pid}:`));for(const k of stashed){const o=JSON.parse(localStorage.getItem(k));S=merge(norm(o.S),norm(o.base),S)}}catch(e){}return stashed.length}
+function stash(){try{const k=`gym:${pid}:${TAB}`;if(dirty)localStorage.setItem(k,JSON.stringify({S,at:seen.at}));else{localStorage.removeItem(k);for(const[o,text]of stashed.splice(0))if(localStorage.getItem(o)===text)localStorage.removeItem(o)}}catch(e){}}
+function unstash(){try{stashed=Object.keys(localStorage).filter(k=>k.startsWith(`gym:${pid}:`)).map(k=>[k,localStorage.getItem(k)]);for(const[,text]of stashed){const o=JSON.parse(text);adopt(norm(o.S),o.at,S)}}catch(e){}return stashed.length}
 function save(){dirty++;stash();timer=timer||setTimeout(flush,500)}
 const flush=()=>saving=saving.then(async()=>{clearTimeout(timer);timer=null;const id=pid;
- while(id&&dirty&&id===pid){const at=dirty,sent=copy(S);try{const{ok,j}=await api('/'+id+'/state','PUT',{...sent,base:base.n||0});if(id!==pid)return;
-  if(ok){base={...sent,n:j.n};if(dirty===at)dirty=0;stash()}else{const theirs=norm(j);S=merge(S,base,theirs);base=copy(theirs);draw()}net(false)}catch(e){return net(true)}}});
+ while(id&&dirty&&id===pid){const at=dirty,sent=copy(S);try{const{ok,j}=await api('/'+id+'/state','PUT',{...sent,base:seen.n});if(id!==pid)return;
+  if(ok){seen={n:j.n,at:sent.at};if(dirty===at)dirty=0;stash()}else{const theirs=norm(j);adopt(S,seen.at,theirs);seen={n:theirs.n||0,at:theirs.at};draw()}net(false)}catch(e){return net(true)}}});
 const net=b=>{if(b!==offline){offline=b;bar()}};
 const earlier=x=>{const e=S.a[x.id];return e?olds(stale(x)?e.v:null,...(e.old||[])):[]}; // newest first
-const put=(x,v,r=true)=>{const old=earlier(x);S.a[x.id]={sig:x.sig,v:{...(stale(x)?{}:A(x.id)),...v},...(old.length?{old}:{})};if(isDone(x))S.done[x.id]=1;save();if(r)draw()};
+const put=(x,v,r=true)=>{const old=earlier(x);S.a[x.id]={sig:x.sig,v:{...(stale(x)?{}:A(x.id)),...v},...(old.length?{old}:{})};touch('a',x.id);if(isDone(x))set('done',x.id,1);save();if(r)draw()};
 const isMap=(n,b,v)=>b.every(i=>v[i]===i);
 const DONE={choice:(x,a)=>a.i!=null,map:(x,a)=>isMap(0,x.blanks,a.m||{}),match:(x,a)=>isMap(0,x.items.map(i=>i.id),a.m||{}),predict:(x,a)=>!!a.ok,derive:(x,a)=>x.steps.every((_,i)=>a['s'+i]!=null),judge:(x,a)=>x.claims.every((_,i)=>a['c'+i]!=null),compute:(x,a)=>!!a.ok,code:(x,a)=>!!a.ok,write:(x,a)=>!!a.ok,visual:(x,a)=>a.answered!==undefined};
 const isDone=x=>!stale(x)&&!!S.a[x.id]&&DONE[x.type]&&DONE[x.type](x,A(x.id));
@@ -84,7 +92,7 @@ function frame(x,host,force){ // each visual runs alone: opaque origin, no netwo
 addEventListener('message',e=>{const f=$$('iframe').find(f=>f.contentWindow===e.source);if(!f||!e.data||typeof e.data!=='object')return;const x=ex(f.dataset.x),{gym:k,v}=e.data;if(!x)return;
  if(k==='pong')f.dispatchEvent(new Event('pong'));if(k==='height'&&Number.isFinite(v))f.style.height=Math.min(1600,Math.max(80,v))+'px';
  if((k==='save'||k==='answer')&&JSON.stringify(v??null).length>20000)return;
- if(k==='save')put(x,{vis:v},false);if(k==='answer'&&A(x.id).answered===undefined){put(x,{answered:v},false);foot();nav()}
+ if(k==='save')put(x,{vis:v},false);if(k==='answer'&&(stale(x)||A(x.id).answered===undefined)){put(x,{answered:v},false);foot();nav()}
  if(k==='error'&&!f.nextElementSibling)trouble(d=>f.after(d),x,'This visual stopped working.',String(v).slice(0,300))});
 const core=()=>P.exercises.filter(x=>!S.park[x.id]),parked=()=>P.exercises.filter(x=>S.park[x.id]);
 const btn=x=>`<button data-go="${E(x.id)}" class="${cur===x.id?'c':S.done[x.id]&&!stale(x)?'d':S.park[x.id]?'o':''}" ${cur===x.id?'aria-current="step"':''}>${E(x.title)}</button>`;
@@ -108,33 +116,33 @@ function side(){const s=$('#side');if(!P){s.innerHTML='';return}
 async function send(text,kind,anchor,thread){try{await api('/'+pid+'/messages','POST',{text,kind,anchor,thread});T=(await api('/'+pid+'/messages')).j;side();return true}catch(e){toast('Message not sent: '+e.message);return false}}
 let tt;function toast(t,undo){clearTimeout(tt);const b=$('#toast');b.innerHTML=`<span>${E(t)}</span>${undo?'<button data-undo>Undo</button>':''}`;b.hidden=false;tt=setTimeout(()=>b.hidden=true,9000)}
 async function load(keep){const id=pid,{j}=await api('/'+id);if(id!==pid)return;P=j.studio;if(!P){$('#main').innerHTML=`<h1>${E(id)}</h1><div class="warn">${E(j.errors.join('\n'))}</div><p>Run python3 gym.py compile ${E(id)}</p><button data-home>All papers</button>`;$('#nav').innerHTML='';$('#bar').innerHTML='';P=null;return}
- P.pdf=j.pdf;if(!keep){S=norm(j.state||{});base=copy(S);if(unstash())save()}else{norm(S);norm(base)}T=j.threads;R=j.rev;if(j.errors.length)toast('The newest edit fails the contract, so the last good version is showing.');
+ P.pdf=j.pdf;if(!keep){S=norm(j.state||{});seen={n:S.n||0,at:copy(S.at)};if(unstash())save()}else norm(S);T=j.threads;R=j.rev;if(j.errors.length)toast('The newest edit fails the contract, so the last good version is showing.');
  if(cur[0]!=='@'&&!ex(cur))cur='';if(!cur)cur=S.cur&&(S.cur[0]==='@'||ex(S.cur))?S.cur:'@check';draw();side()}
 async function home(){pid='';cur='';$('#wrap').className='lib';$('#nav').innerHTML='';$('#side').innerHTML='';bar();const{j}=await api('');$('#main').innerHTML=`<h1>Your papers</h1>${j.map(p=>`<button class="card" data-open="${E(p.id)}"><b>${E(p.short||p.id)}</b><br>${E(p.title)}<br><small>${p.error?'Needs attention: '+E(p.error):`${p.done} of ${p.total} done, ${p.minutes} min`}</small></button>`).join('')||'<p>No papers yet. Run python3 gym.py add followed by an arXiv id.</p>'}`}
-async function route(){await flush();P=null;S={};base={};dirty=0;stashed=[];const h=decodeURIComponent(location.hash.slice(1));try{if(!h)return await home();pid=h;cur='';replyTo=null;$('#side').innerHTML='';$('#wrap').className='';await load()}catch(e){$('#main').innerHTML=`<div class="warn">${E(e.message)}</div>`}}
+async function route(){await flush();P=null;S={};seen={n:0,at:{}};dirty=0;stashed=[];const h=decodeURIComponent(location.hash.slice(1));try{if(!h)return await home();pid=h;cur='';replyTo=null;$('#side').innerHTML='';$('#wrap').className='';await load()}catch(e){$('#main').innerHTML=`<div class="warn">${E(e.message)}</div>`}}
 const go=id=>{cur=id;S.cur=id;pick=null;save();draw();side();scrollTo(0,0)};
 document.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;const d=b.dataset;act=Date.now();
  if('home'in d){location.hash='';return}if(d.open){location.hash=d.open;return}if(d.go)return go(d.go);if(d.kind){draftKind=d.kind;return side()}if(d.reply){replyTo=d.reply;side();return $('#msg').focus()}if('noreply'in d){replyTo=null;return side()}
  if('send'in d){const m=$('#msg'),t=m.value.trim(),r=replyTo;if(!t)return;m.value='';replyTo=null;if(!await send(t,draftKind,cur[0]==='@'?null:cur,r)){m.value=t+(m.value?'\n'+m.value:'');replyTo=r}return side()}
  if('undo'in d){const{j}=await api('/'+pid+'/undo','POST',{});$('#toast').hidden=true;if(j.ok)await load(true);else toast('Nothing to undo, or Claude is still working.');return}
- if('start'in d){S.done['@check']=1;const n=core().find(x=>!S.done[x.id])||core()[0]||P.exercises[0];return go(n.id)}
+ if('start'in d){set('done','@check',1);const n=core().find(x=>!S.done[x.id])||core()[0]||P.exercises[0];return go(n.id)}
  const x=P&&ex(cur);if(!x)return;
- if('park'in d){if(S.park[x.id])S.park[x.id]=0;else{S.park[x.id]=1;save();const n=core().find(z=>!S.done[z.id]);return go(n?n.id:'@end')}save();return draw()}
- if('earlier'in d){const[v,...rest]=earlier(x),old=olds(...rest,stale(x)?null:A(x.id));S.a[x.id]={sig:x.sig,v,...(old.length?{old}:{})};if(isDone(x))S.done[x.id]=1;else delete S.done[x.id];save();return draw()}
- if('again'in d){delete S.a[x.id];delete S.done[x.id];save();return draw()}
+ if('park'in d){if(S.park[x.id])set('park',x.id,0);else{set('park',x.id,1);save();const n=core().find(z=>!S.done[z.id]);return go(n?n.id:'@end')}save();return draw()}
+ if('earlier'in d){const[v,...rest]=earlier(x),old=olds(...rest,stale(x)?null:A(x.id));S.a[x.id]={sig:x.sig,v,...(old.length?{old}:{})};touch('a',x.id);set('done',x.id,isDone(x)?1:undefined);save();return draw()}
+ if('again'in d){set('a',x.id);set('done',x.id);save();return draw()}
  if(d.i!=null)return put(x,{i:+d.i});if(d.part){pick=pick===d.part?null:d.part;return draw()}if(d.look){look[x.id]=d.look;return draw()}
  if(d.slot){const m={...(A(x.id).m||{})};if(m[d.slot])delete m[d.slot];else if(pick)m[d.slot]=pick;else return;pick=null;return put(x,{m})}
  for(const k in d)if(/^[sc]\d+$/.test(k))return put(x,{[k]:+d[k]});
  if('num'in d){const v=parseFloat($('#num').value);if(Math.abs(v-x.answer)<=x.tol)return put(x,{ok:1});const h=(x.hints||[]).find(h=>Math.abs(h.near-v)<=x.tol);if(!isNaN(v))put(x,{missed:1},false);$('#hint').textContent=isNaN(v)?'Type a number first.':h?h.text:'Not yet. Try again, or show the working.';return}
  if('shown'in d)return put(x,A(x.id).ok?{}:{ok:1,shown:1});if('ref'in d)return put(x,{ref:1});if('ok'in d)return put(x,{ok:1});
  if('copy'in d){try{await navigator.clipboard.writeText(x.stub+'\n'+x.tests);toast('Copied.')}catch(_){getSelection().selectAllChildren($('#stub'))}}});
-document.addEventListener('input',e=>{const t=e.target,d=t.dataset;act=Date.now();if(d.k){S.check[d.k]=t.value;return save()}const x=P&&ex(cur);if(!x)return;
+document.addEventListener('input',e=>{const t=e.target,d=t.dataset;act=Date.now();if(d.k){set('check',d.k,t.value);return save()}const x=P&&ex(cur);if(!x)return;
  if(d.p!=null){put(x,{['p'+d.p]:+t.value},false);$('#p'+d.p+'v').textContent=+(+t.value).toFixed(2)}
  if(d.r!=null){put(x,{['r'+d.r]:t.value},false);$$(`[data-c${d.r}]`).forEach(b=>b.disabled=!t.value.trim())}
  if('w'in d){put(x,{t:t.value},false);const b=$('[data-ok]');if(b)b.disabled=!t.value.trim()}if(t.id==='num')put(x,{t:t.value},false)});
 addEventListener('keydown',e=>{act=Date.now();const typing=/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);if(e.key==='/'&&!typing&&$('#msg')){e.preventDefault();$('#msg').focus()}if(e.key==='Enter'&&(e.metaKey||e.ctrlKey)&&document.activeElement.id==='msg')$('[data-send]').click()});
 for(const k of['scroll','pointermove'])addEventListener(k,()=>act=Date.now(),{passive:true});
-addEventListener('hashchange',route);addEventListener('pagehide',()=>{unmark();if(pid&&dirty)fetch(`/api/papers/${pid}/state`,{method:'PUT',keepalive:true,headers:{'X-Gym':'1'},body:JSON.stringify({...S,base:base.n||0})})});
+addEventListener('hashchange',route);addEventListener('pagehide',()=>{unmark();if(pid&&dirty)fetch(`/api/papers/${pid}/state`,{method:'PUT',keepalive:true,headers:{'X-Gym':'1'},body:JSON.stringify({...S,base:seen.n})})});
 setInterval(async()=>{if(!pid||!P||document.hidden)return;try{const id=pid,{j}=await api('/'+id+'/rev');if(id!==pid)return;if(dirty)flush();else net(false);const o=R;R=j;if(j.events!==o.events)T=(await api('/'+id+'/messages')).j;if(j.studio!==o.studio){await flush();await load(true);toast('Claude updated this paper.',j.undo)}else if(j.events!==o.events||JSON.stringify(j.agent)!==JSON.stringify(o.agent))side()}catch(e){net(true)}},2000);
 setInterval(()=>{if(pid&&P&&!document.hidden&&Date.now()-act<120000){const n=new Date(),k=[n.getFullYear(),String(n.getMonth()+1).padStart(2,'0'),String(n.getDate()).padStart(2,'0')].join('-');S.log[k]=(S.log[k]||0)+15;save();bar()}},15000);
 matchMedia('(prefers-color-scheme:dark)').addEventListener('change',()=>P&&draw());
