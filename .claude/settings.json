@@ -1,0 +1,5 @@
+{
+  "permissions": {
+    "deny": ["Edit(/player/**)", "Edit(/tests/**)", "Edit(/state/**)", "Edit(/threads/**)", "Edit(/history/**)", "Edit(/gym.py)", "Edit(/CONTRACT.md)", "Edit(/.claude/**)"]
+  }
+}

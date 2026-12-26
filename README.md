@@ -1,0 +1,24 @@
+# Paper gym
+
+Needs Python 3.10+, `pdftotext` (`brew install poppler`) and Claude Code, signed in with your normal account.
+
+    python3 gym.py up            # then open http://localhost:8765
+
+SAO is included as a worked example. Add a batch:
+
+    python3 gym.py add 2510.13786 2606.16062 2503.14476
+    python3 gym.py compile 2510.13786 2606.16062 2503.14476
+
+Leave comments in the app while it runs. The agent waits without using any model, picks up a message within a few seconds, edits only that paper, and replies in the same thread. Undo restores the version before its last change.
+
+- Data: `library/` content, `state/` answers, `threads/` messages, `history/` snapshots.
+- Backup: `python3 gym.py backup ~/Backups` or `python3 gym.py backup gs://your-bucket/gym`. PDFs are left out.
+- Tests: `python3 tests/test_gym.py`
+- `ANTHROPIC_API_KEY` is removed from the agent's environment, so it uses your Claude login. If Claude Code ever makes `--bare` the default for `-p`, that login stops working there; the agent will show an error in the thread.
+- Another port: `GYM_PORT=9000 python3 gym.py up`
+
+## Git
+
+Studio files are committed. PDFs, extracted text, snapshots, and your answers and messages (`state/`, `threads/`) stay on this computer; use `backup` for those.
+
+    git add -A && git commit -m "Study session" && git push

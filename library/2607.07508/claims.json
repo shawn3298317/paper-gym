@@ -1,0 +1,22 @@
+[
+ {
+  "claim": "SAO clearly beats GRPO on real coding tasks.",
+  "where": "Tables 1, 2 and 4; Section 4.5",
+  "strength": "weak"
+ },
+ {
+  "claim": "A learned critic matters; a simple running average will not do.",
+  "where": "Tables 1, 2 and 4; Section 4.5",
+  "strength": "supported"
+ },
+ {
+  "claim": "SAO is 13 points better than GRPO at math.",
+  "where": "Tables 1, 2 and 4; Section 4.5",
+  "strength": "weak"
+ },
+ {
+  "claim": "SAO can adapt a live product to changing users.",
+  "where": "Tables 1, 2 and 4; Section 4.5",
+  "strength": "not tested"
+ }
+]

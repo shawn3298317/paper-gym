@@ -1,0 +1,13 @@
+# Papers are re-downloadable and not ours to redistribute
+library/*/paper.pdf
+library/*/text.md
+library/*/replies/
+history/
+# Personal: your answers and messages
+state/*.json
+threads/
+.agent.lock
+*.tmp
+*.zip
+__pycache__/
+.DS_Store
