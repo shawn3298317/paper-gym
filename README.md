@@ -4,7 +4,9 @@ Needs Python 3.10+, `pdftotext` (`brew install poppler`) and Claude Code, signed
 
     python3 gym.py up            # then open http://localhost:8765
 
-SAO is included as a worked example. Add a batch:
+SAO is included as a worked example. Its quotes are not filled in yet, so `check` fails for it and the app shows a notice. Run `python3 gym.py add 2607.07508` to download the paper, then ask for the quotes in the app.
+
+Add a batch:
 
     python3 gym.py add 2510.13786 2606.16062 2503.14476
     python3 gym.py compile 2510.13786 2606.16062 2503.14476

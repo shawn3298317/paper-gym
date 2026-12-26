@@ -260,18 +260,85 @@ class T(unittest.TestCase):
         s, err = gym.studio(A)
         self.assertIsNotNone(s); self.assertTrue(err)
 
-    def test_quotes_and_numbers_are_verified(self):
-        p = gym.LIB / A
-        (p / "text.md").write_text("Scores were 95.0 and 90.6 and 79.8. The group must wai-\nt.")
-        s = gym.read_json(p / "studio.json")
-        s["exercises"][0]["evidence"] = [{"where": "1", "quote": "group must wait"}]
-        (p / "studio.json").write_text(json.dumps(s)); self.assertEqual(gym.check(A).unproven, [])
-        s["exercises"][0]["evidence"][0]["quote"] = "never said this"
-        next(x for x in s["exercises"] if x["type"] == "predict")["items"][0]["actual"] = 94.1
-        (p / "studio.json").write_text(json.dumps(s))
-        self.assertEqual(len(gym.check(A).unproven), 2)
-        self.assertEqual(gym.check(A).broken, [])
-        self.assertIsNotNone(gym.studio(A)[0])
+    def proven_paper(self):
+        """SAO with every quote and claim in place, against a small stand-in for the paper."""
+        numbers = "97.3 95.0 90.6 79.8 29.8 27.0 74.8 55.3 93.5"
+        (gym.LIB / A / "text.md").write_text(f"Scores were {numbers}. The group must wai-\nt.")
+
+        def fill(s, x):
+            for e in s["exercises"]:
+                e["evidence"] = [{"where": "1", "quote": "group must wait"}]
+            x["bet"]["derived"] = [{"value": 6.7, "from": "97.3 - 90.6"}]
+            x["judge"]["derived"] = [{"value": 3.8, "from": "97.3 - 93.5"}]
+        edit(A, fill)
+        self.claims([{"claim": "c", "where": "1", "quote": "group must wait", "strength": "weak"}])
+
+    def claims(self, v):
+        (gym.LIB / A / "claims.json").write_text(json.dumps(v))
+
+    def test_a_fully_quoted_paper_passes(self):
+        self.proven_paper()
+        self.assertEqual(gym.check(A), ([], [], []))
+
+    def test_every_missing_or_false_piece_of_evidence_is_reported(self):
+        good = {"claim": "c", "where": "1", "quote": "group must wait", "strength": "weak"}
+        cases = {
+            "stall: evidence at 1 has no quote": lambda: edit(A, lambda s, x: x["stall"]["evidence"][0].pop("quote")),
+            "stall: no evidence listed": lambda: edit(A, lambda s, x: x["stall"].pop("evidence")),
+            "stall: quote not found": lambda: edit(A, lambda s, x: x["stall"]["evidence"][0].update(quote="never said this")),
+            "stall: keep quotes to 25 words": lambda: edit(A, lambda s, x: x["stall"]["evidence"][0].update(quote="a " * 26)),
+            "stall: keep quotes to 25 words, and": lambda: edit(A, lambda s, x: x["stall"]["evidence"][0].update(quote="...")),
+            "bet: 94.1 does not appear": lambda: edit(A, lambda s, x: x["bet"]["items"][0].update(actual=94.1)),
+            "judge: 28.8 does not appear": lambda: edit(A, lambda s, x: x["judge"]["claims"][0].update(why="28.8 against 27.0")),
+            "stall: 41% does not appear": lambda: edit(A, lambda s, x: x["stall"].update(why="It wastes 41% of the time.")),
+            "apply: 12.5 does not appear": lambda: edit(A, lambda s, x: x["apply"].update(reference="It got 12.5.")),
+            "claims.json is missing": lambda: (gym.LIB / A / "claims.json").unlink(),
+            "claims.json is not valid JSON": lambda: (gym.LIB / A / "claims.json").write_text("{"),
+            "claims must be a list with": lambda: self.claims([]),
+            "claims must be a list with ": lambda: self.claims({}),
+            "claim 'c': claim.quote is missing": lambda: self.claims([{k: v for k, v in good.items() if k != "quote"}]),
+            "claim 'c': strength must be": lambda: self.claims([{**good, "strength": "strong"}]),
+            "claim 'c': quote not found": lambda: self.claims([{**good, "quote": "never said this"}]),
+        }
+        for want, damage in cases.items():
+            with self.subTest(want):
+                reset(); self.proven_paper(); damage(); r = gym.check(A)
+                self.assertEqual(r.broken, []); self.assertEqual(len(r.unproven), 1, r.unproven); self.assertIn(want, r.unproven[0])
+                self.assertIsNotNone(gym.studio(A)[0])
+
+    def test_the_app_hears_what_was_not_verified(self):
+        with server() as call:
+            w = call("GET", f"/api/papers/{A}")[1]["warnings"]
+            self.assertTrue(any("text.md is missing" in m for m in w)); self.assertTrue(any("has no quote" in m for m in w))
+            self.proven_paper()
+            self.assertEqual(call("GET", f"/api/papers/{A}")[1]["warnings"], [])
+
+    def test_unquoted_edit_is_refused_only_when_there_is_a_text_to_quote(self):
+        ask("ADD"); self.assertEqual(last()["from"], "claude")
+        reset(); self.proven_paper()
+        ask("ADD"); self.assertEqual(last()["from"], "error"); self.assertIn("has no quote", last()["text"])
+
+    def test_adding_a_claim_does_not_blame_the_old_ones(self):
+        old = [{"claim": "one", "where": "1", "strength": "weak"}]
+        self.claims(old); before = gym.check(A)
+        self.claims([{"claim": "two", "where": "1", "strength": "weak", "quote": "x"}, *old])
+        self.assertEqual(gym.added(before, gym.check(A), True), [])
+
+    def test_numbers_must_match_in_full(self):
+        text = "It cost 1,000 steps at .05, a change of \u22123.2, from 50% to 93.5%. The score was 95.0."
+        for n in ("1000", "0.05", "3.2", "-3.2", "50", "93.5", "93.50", "95"):
+            self.assertTrue(gym.in_paper(n, text), n)
+        for n in ("5", "93", "100", "1", "9.5", "3.5"):
+            self.assertFalse(gym.in_paper(n, text), n)
+
+    def test_quotes_match_across_pdf_ligatures(self):
+        self.assertEqual(gym.quote_faults("an efficient fix", "an e\ufb03cient \ufb01x"), [])
+
+    def test_size_limits_are_reported_but_do_not_block(self):
+        self.proven_paper()
+        edit(A, lambda s, x: [e.update(parked=False, minutes=9) for e in s["exercises"]])
+        self.assertEqual(gym.check(A).unproven, [])
+        self.assertEqual(len(gym.oversize(gym.read_json(gym.LIB / A / "studio.json"))), 3)
 
     def test_malformed_shapes_report_not_crash(self):
         p = gym.LIB / A / "studio.json"
@@ -322,6 +389,12 @@ class T(unittest.TestCase):
         with server() as call:
             self.assertEqual({p["id"]: p["done"] for p in call("GET", "/api/papers")[1]}[B], 1)
         f.unlink()
+
+    def test_stamps_never_change_for_the_same_question(self):
+        """A new stamp format marks every saved answer as out of date."""
+        x = {"type": "judge", "claims": [{"text": "a", "verdict": 1, "why": "b"}]}
+        self.assertEqual(gym.signature(x), "2-970912aaac")
+        self.assertEqual(gym.signature({"type": "choice", "q": "a", "options": ["b", "c"], "answer": 0, "why": "d"}), "2-345bdccf9b")
 
     def test_bad_ids(self):
         for i in ("../x", "a/b", "", ".."):
