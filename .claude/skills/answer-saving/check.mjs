@@ -73,7 +73,7 @@ class World {
     const reply = (status, j) => Promise.resolve({ ok: status < 400, status, json: async () => copy(j) });
     tab.deliver = m => m.yes({ ok: m.answer.status < 400, status: m.answer.status, json: async () => copy(m.answer.j) });
     tab.location = { hash: '#p' };
-    this.run(doc, this.store, fetch, (f, ms) => { if (ms === 500) return tab.timer = f, 1; return 2; }, id => { if (id === 1) tab.timer = null; }, (f, ms) => { tab.every[ms] = f; },
+    this.run(doc, this.store, fetch, (f, ms) => { if (ms !== 500) throw Error(`the player uses a new timer of ${ms} ms; add it to events in check.mjs`); tab.timer = f; return 1; }, id => { if (id === 1) tab.timer = null; }, (f, ms) => { tab.every[ms] = f; },
       (e, f) => { tab.on[e] = f; }, tab.location, () => ({ addEventListener() {} }), () => {}, Clock, Object.create(Math, { random: { value: () => { const x = w.random(); name ??= x; return x; } } }), get => { tab.get = get; });
     tab.copy = `gym:p:${name.toString(36).slice(2)}`; // the key this tab's browser copy has, see TAB in the player
     this.tabs.push(tab);
