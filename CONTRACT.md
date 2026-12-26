@@ -42,7 +42,7 @@ Every exercise has `id` (lowercase, hyphens, unique), `type`, `title`, `minutes`
 
 All text is plain text. HTML is shown literally.
 
-Changing a question's substance keeps the old answer but marks it as out of date, so prefer a new id for a new question.
+Rewording an explanation never affects an answer. Changing what is asked, the options or the key marks the old answer as out of date. The student can bring it back, but prefer a new id for a new question.
 
 ## Visuals
 
@@ -54,6 +54,7 @@ It runs alone in a sandboxed frame: no network, no access to the page, other pap
 - `gym.save(value)`: store small JSON
 - `gym.answer(value)`: mark the exercise as answered
 - `gym.color`: ink, dim, line, bg, panel, blue, green, amber, red. Use these so both themes work.
+- A visual that throws, or stops responding for 6 seconds, is removed and reported.
 - Height is measured automatically. It must work at 340px wide, and by keyboard.
 
 A visual earns its place if the student moves one variable, predicts first, and sees why the result happens. Label invented numbers as an illustration.
