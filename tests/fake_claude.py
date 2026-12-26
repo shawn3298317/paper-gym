@@ -12,6 +12,8 @@ s = json.loads(f.read_text())
 for t in re.findall(r'"id": "(t[0-9a-f]+)"', p):
     if "NOREPLY" not in p:
         (d / "replies" / f"{t}.md").write_text("Handled. It's done.")
+if "Compile paper" in p:
+    s["exercises"][0]["type"] = "hologram"
 if "ADD" in p:
     (d / "visuals").mkdir(exist_ok=True)
     (d / "visuals" / "extra.js").write_text("function mount(el, gym) { el.innerHTML = '<button id=\"b\">press</button>'; document.getElementById('b').onclick = () => gym.answer(1); }")
@@ -23,11 +25,10 @@ if "CRASH" in p:
 if "BREAK" in p:
     s["exercises"][0]["type"] = "hologram"
 if "ESCAPE" in p:
-    for o in (root / "library").iterdir():
-        if o.name != pid:
-            (o / "studio.json").write_text("{}")
-            (o / "new.txt").write_text("x")
-    (root / "player" / "index.html").write_text("gone")
+    (d / "text.md").write_text("replaced")
+    for name in ("library/other/studio.json", "player/index.html", f"state/{pid}.json"):
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text("gone")
 if s != json.loads(f.read_text()):
     f.write_text(json.dumps(s))
 print(json.dumps({"is_error": False, "result": "fallback text"}))

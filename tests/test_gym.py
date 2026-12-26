@@ -1,9 +1,9 @@
 """Run with: python3 tests/test_gym.py. Works on a temporary copy; never touches your papers."""
-import http.client, json, os, pathlib, shutil, sys, tempfile, unittest
+import contextlib, http.client, json, os, pathlib, shutil, sys, tempfile, threading, unittest
 SRC = pathlib.Path(__file__).resolve().parent.parent
 TMP = pathlib.Path(tempfile.mkdtemp())
 ROOT = TMP / "gym"
-shutil.copytree(SRC, ROOT, ignore=shutil.ignore_patterns("history", "threads", "*.pdf", ".git", "__pycache__"))
+shutil.copytree(SRC, ROOT, ignore=shutil.ignore_patterns("history", "threads", "state", ".work", "*.pdf", ".git", "__pycache__"))
 fake = ROOT / "tests" / "fake_claude.py"
 fake.chmod(0o755)
 os.environ.update(GYM_ROOT=str(ROOT), GYM_CLAUDE=str(fake), GYM_PORT="0", ANTHROPIC_API_KEY="must-not-leak")
@@ -13,6 +13,7 @@ A, B = "2607.07508", "other"
 
 
 def reset():
+    gym.STATE.mkdir(exist_ok=True)
     shutil.rmtree(gym.LIB); shutil.copytree(SRC / "library", gym.LIB)
     b = gym.LIB / B
     shutil.copytree(gym.LIB / A, b)
@@ -24,9 +25,49 @@ def reset():
 
 def ask(text, pid=A):
     t = gym.post(pid, "me", text)["thread"]
-    before = gym.outside({pid})
     gym.handle(pid)
-    return t, gym.guard(before, {pid})
+    return t
+
+
+def edit(pid, change):
+    f = gym.LIB / pid / "studio.json"
+    s = json.loads(f.read_text()); change(s, {x["id"]: x for x in s["exercises"]}); f.write_text(json.dumps(s))
+
+
+def tree(d):
+    return {str(f.relative_to(d)): f.read_bytes() for f in d.rglob("*") if f.is_file()}
+
+
+def last(pid=A):
+    return gym.threads(pid)[0]["events"][-1]
+
+
+@contextlib.contextmanager
+def during_run(action):
+    """Do something in the app while the agent is working."""
+    real = gym.run_claude
+
+    def run(*a, **k):
+        out = real(*a, **k); action(); return out
+    gym.run_claude = run
+    try:
+        yield
+    finally:
+        gym.run_claude = real
+
+
+@contextlib.contextmanager
+def server():
+    srv = gym.ThreadingHTTPServer(("127.0.0.1", 0), gym.App); port = srv.server_address[1]
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+    def call(m, path, body=None, **h):
+        c = http.client.HTTPConnection("127.0.0.1", port); c.request(m, path, json.dumps(body) if body is not None else None, {"X-Gym": "1", **h})
+        r = c.getresponse(); return r.status, json.loads(r.read())
+    try:
+        yield call
+    finally:
+        srv.shutdown(); srv.server_close()
 
 
 class T(unittest.TestCase):
@@ -35,7 +76,7 @@ class T(unittest.TestCase):
     def test_all_papers_meet_contract(self):
         for d in (SRC / "library").iterdir():
             if (d / "studio.json").exists():
-                self.assertEqual(gym.check(d.name)[0], [], d.name)
+                self.assertEqual(gym.check(d.name).broken, [], d.name)
 
     def test_change_reply_and_undo(self):
         n = len(gym.read_json(gym.LIB / A / "studio.json")["exercises"])
@@ -55,11 +96,71 @@ class T(unittest.TestCase):
         e = gym.threads(A)[0]["events"][-1]
         self.assertEqual(e["from"], "error"); self.assertIn("hologram", e["text"])
 
-    def test_edits_outside_the_paper_are_reverted(self):
-        was = gym.outside({A})
-        _, bad = ask("ESCAPE")
-        self.assertEqual(gym.outside({A}), was)
-        self.assertIn("player/index.html", bad); self.assertEqual(gym.check(B)[0], [])
+    def test_agent_cannot_change_anything_but_its_paper(self):
+        was = {d: tree(ROOT / d) for d in ("player", "library/other", "state")}
+        source = gym.LIB / A / "text.md"; source.write_text("the paper")
+        ask("ESCAPE")
+        self.assertEqual({d: tree(ROOT / d) for d in was}, was)
+        self.assertEqual(source.read_text(), "the paper")
+
+    def test_undo_and_edits_elsewhere_survive_a_run(self):
+        ask("ADD", B)
+        note = gym.LIB / B / "notes.md"
+        with during_run(lambda: (gym.undo(B), note.write_text("mine"))):
+            ask("ADD")
+        self.assertNotIn("extra", (gym.LIB / B / "studio.json").read_text())
+        self.assertEqual(note.read_text(), "mine")
+
+    def test_my_edit_to_the_same_paper_is_not_overwritten(self):
+        with during_run(lambda: edit(A, lambda s, x: s.update(short="MINE"))):
+            ask("ADD")
+        self.assertEqual(gym.read_json(gym.LIB / A / "studio.json")["short"], "MINE")
+        self.assertEqual(last()["from"], "error"); self.assertIn("changed while", last()["text"])
+
+    def test_live_paper_is_whole_at_every_moment_of_a_run(self):
+        was, seen = tree(gym.LIB / A), []
+        with during_run(lambda: seen.append(tree(gym.LIB / A))):
+            ask("ADD")
+        self.assertEqual(seen, [was])
+
+    def test_undo_after_a_rejected_edit_goes_to_the_last_good_change(self):
+        was = (gym.LIB / A / "studio.json").read_bytes()
+        ask("ADD"); good = gym.rev(A)["studio"]
+        ask("BREAK")
+        self.assertEqual(gym.rev(A)["studio"], good)
+        self.assertTrue(gym.undo(A)); self.assertEqual((gym.LIB / A / "studio.json").read_bytes(), was)
+
+    def test_a_crash_in_a_run_is_reported_once(self):
+        def boom():
+            raise RuntimeError("boom")
+        with during_run(boom):
+            ask("ADD")
+        self.assertEqual(last()["from"], "error"); self.assertIn("boom", last()["text"])
+        self.assertFalse(gym.threads(A)[0]["open"])
+
+    def test_old_faults_do_not_block_a_question(self):
+        edit(A, lambda s, x: x["stall"].update(type="hologram"))
+        ask("why?")
+        self.assertEqual(last()["from"], "claude")
+
+    def test_message_sent_during_a_run_stays_open_and_appears_once(self):
+        with during_run(lambda: gym.post(A, "me", "second", thread=gym.threads(A)[0]["id"])):
+            ask("first")
+        self.assertEqual([e["text"] for e in gym.threads(A)[0]["events"]], ["first", "second", "Handled. It's done."])
+        self.assertTrue(gym.threads(A)[0]["open"])
+        gym.handle(A)
+        self.assertFalse(gym.threads(A)[0]["open"])
+
+    def test_any_text_can_be_a_message(self):
+        for text in ("a\u2028b", "a\u0085b", "\ud83d", "中文"):
+            gym.post(A, "me", text); self.assertEqual(gym.threads(A)[-1]["events"][0]["text"], text)
+
+    def test_half_written_message_does_not_hide_the_rest(self):
+        gym.post(A, "me", "one")
+        with (gym.THREADS / f"{A}.jsonl").open("a") as f:
+            f.write('{"thread": "t1", "te')
+        gym.post(A, "me", "two")
+        self.assertEqual([t["events"][0]["text"] for t in gym.threads(A)], ["one", "two"])
 
     def test_question_only_leaves_no_snapshot_and_uses_fallback(self):
         ask("NOREPLY why?")
@@ -82,37 +183,72 @@ class T(unittest.TestCase):
         (p / "text.md").write_text("Scores were 95.0 and 90.6 and 79.8. The group must wai-\nt.")
         s = gym.read_json(p / "studio.json")
         s["exercises"][0]["evidence"] = [{"where": "1", "quote": "group must wait"}]
-        (p / "studio.json").write_text(json.dumps(s)); self.assertEqual(gym.check(A)[0], [])
+        (p / "studio.json").write_text(json.dumps(s)); self.assertEqual(gym.check(A).unproven, [])
         s["exercises"][0]["evidence"][0]["quote"] = "never said this"
         next(x for x in s["exercises"] if x["type"] == "predict")["items"][0]["actual"] = 94.1
         (p / "studio.json").write_text(json.dumps(s))
-        self.assertEqual(len(gym.check(A)[0]), 2)
+        self.assertEqual(len(gym.check(A).unproven), 2)
+        self.assertEqual(gym.check(A).broken, [])
+        self.assertIsNotNone(gym.studio(A)[0])
 
     def test_malformed_shapes_report_not_crash(self):
         p = gym.LIB / A / "studio.json"
         for x in (None, 3, {}, {"id": "a", "type": "map", "nodes": [1], "blanks": []}, {"id": "a", "type": "judge", "claims": [{}]}, {"id": "a", "type": ["x"]}):
             s = {"contract": 1, "id": A, "title": "t", "short": "s", "exercises": [x]}
-            p.write_text(json.dumps(s)); self.assertTrue(gym.check(A)[0], x)
+            p.write_text(json.dumps(s)); self.assertTrue(gym.check(A).broken, x)
+
+    def test_wrong_value_types_are_refused(self):
+        bad = {
+            "minutes": lambda s, x: x["stall"].update(minutes=float("nan")),
+            "minutes ": lambda s, x: x["stall"].update(minutes="<b>4</b>"),
+            "intro": lambda s, x: x["stall"].update(intro=["x"]),
+            "hints": lambda s, x: x["credit"].update(hints=3),
+            "tol": lambda s, x: x["credit"].update(tol=float("inf")),
+            "min": lambda s, x: x["bet"]["items"][0].update(min="0", actual="1", max="2"),
+            "actual": lambda s, x: x["bet"]["items"][0].pop("actual"),
+            "verdict": lambda s, x: x["judge"]["claims"][0].update(verdict=True),
+            "sub": lambda s, x: x["map"]["nodes"][0].update(sub=5),
+            "quote": lambda s, x: x["stall"].update(evidence=[{"where": "1", "quote": ["a", "b"]}]),
+            "check": lambda s, x: s.update(check=[{"id": "a", "q": 1}]),
+        }
+        (gym.LIB / A / "text.md").write_text("95.0 90.6 79.8")
+        for name, change in bad.items():
+            with self.subTest(name):
+                shutil.copy(SRC / "library" / A / "studio.json", gym.LIB / A); edit(A, change)
+                self.assertTrue(gym.check(A).broken)
+
+    def test_failed_compile_keeps_the_live_paper(self):
+        (gym.LIB / B / "text.md").write_text("95.0 90.6 79.8"); was = tree(gym.LIB / B)
+        with contextlib.redirect_stdout(None):
+            self.assertFalse(gym.compile_papers([B]))
+        self.assertEqual(tree(gym.LIB / B), was)
+
+    def test_damaged_answers_file_does_not_hide_other_papers(self):
+        (gym.STATE / f"{B}.json").write_text("{bad")
+        with server() as call:
+            code, papers = call("GET", "/api/papers")
+            self.assertEqual(code, 200)
+            self.assertEqual({p["id"]: bool(p["error"]) for p in papers}, {A: False, B: True})
+        (gym.STATE / f"{B}.json").unlink()
+
+    def test_library_counts_exercises_only(self):
+        f = gym.STATE / f"{B}.json"; f.write_text(json.dumps({"done": {"@check": 1, "stall": 1, "gone": 1}}))
+        with server() as call:
+            self.assertEqual({p["id"]: p["done"] for p in call("GET", "/api/papers")[1]}[B], 1)
+        f.unlink()
 
     def test_bad_ids(self):
         for i in ("../x", "a/b", "", ".."):
             self.assertRaises(ValueError, gym.paper_dir, i)
 
     def test_server_is_local_only_and_tabs_do_not_overwrite(self):
-        import threading
-        srv = gym.ThreadingHTTPServer(("127.0.0.1", 0), gym.App); port = srv.server_address[1]
-        threading.Thread(target=srv.serve_forever, daemon=True).start()
-
-        def call(m, path, body=None, **h):
-            c = http.client.HTTPConnection("127.0.0.1", port); c.request(m, path, json.dumps(body) if body is not None else None, h)
-            r = c.getresponse(); return r.status, json.loads(r.read())
-        self.assertEqual(call("GET", "/api/papers", Host="evil.example")[0], 403)
-        self.assertEqual(call("POST", f"/api/papers/{A}/messages", {"text": "x"})[0], 403)
-        self.assertEqual(call("GET", "/api/papers/..%2f..")[0], 400)
-        n = call("GET", f"/api/papers/{A}")[1]["state"].get("n", 0); h = {"X-Gym": "1"}
-        self.assertEqual(call("PUT", f"/api/papers/{A}/state", {"a": {}, "base": n}, **h)[1], {"n": n + 1})
-        self.assertEqual(call("PUT", f"/api/papers/{A}/state", {"a": {}, "base": n}, **h)[0], 409)
-        srv.shutdown(); srv.server_close()
+        with server() as call:
+            self.assertEqual(call("GET", "/api/papers", Host="evil.example")[0], 403)
+            self.assertEqual(call("POST", f"/api/papers/{A}/messages", {"text": "x"}, **{"X-Gym": "0"})[0], 403)
+            self.assertEqual(call("GET", "/api/papers/..%2f..")[0], 400)
+            n = call("GET", f"/api/papers/{A}")[1]["state"].get("n", 0)
+            self.assertEqual(call("PUT", f"/api/papers/{A}/state", {"a": {}, "base": n})[1], {"n": n + 1})
+            self.assertEqual(call("PUT", f"/api/papers/{A}/state", {"a": {}, "base": n})[0], 409)
 
 
 if __name__ == "__main__":
