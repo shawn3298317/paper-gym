@@ -20,6 +20,7 @@ export const MUTANTS = {
   'browser-copy-removed-unread': ['if(localStorage.getItem(o)===text)', 'if(true)'],
   'typing-during-a-save-forgotten': ['if(dirty===at)dirty=0', 'dirty=0'],
   'older-answer-wins': ['mt>tt,l=won', 'mt<tt,l=won'],
+  'typing-during-a-conflict-forgotten': ['adopt(S,seen.at,theirs)', 'adopt(sent,seen.at,theirs)'],
   'conflict-takes-server-copy': ['adopt(S,seen.at,theirs)', 'S=theirs'],
   'server-accepts-stale-save': 'server',
   'merges-share-a-stamp': ['won?mt:tt)+Math.random()/2', 'won?mt:tt)+.001'],
@@ -98,7 +99,7 @@ function events(w, bound) {
     if (!bound.whole && ready && s.dirty && !timer && !wire.length) out.push(['poll', id]);
     if (!bound.whole) wire.forEach((m, i) => {
       if (m.what === 'save' && !m.answer) { out.push(['arrive', id, i]); if (can('faults')) out.push(['refused', id, i]); }
-      if (m.answer) { out.push(['reply', id, i]); if (m.what === 'save' && can('faults')) out.push(['reply lost', id, i]); }
+      if (m.answer) { out.push([m.what === 'load' ? 'loaded' : 'reply', id, i]); if (m.what === 'save' && can('faults')) out.push(['reply lost', id, i]); }
     });
     if (ready && can('leaves')) out.push(['leave', id]);
     if (!s.pid && !wire.length) out.push(['return', id]);
@@ -131,7 +132,7 @@ async function step(w, [what, id, i]) {
   if (what === 'timer') { const f = tab.timer; tab.timer = null; tab.queued = tab.wire.length > 0; f(); }
   if (what === 'poll') tab.every[2000]();
   if (what === 'arrive') m.answer = w.save(m.body);
-  if (what === 'reply') { tab.wire.splice(i, 1); tab.deliver(m); }
+  if (what === 'reply' || what === 'loaded') { tab.wire.splice(i, 1); tab.deliver(m); }
   if (what === 'refused' || what === 'reply lost') { spend('faults'); tab.wire.splice(i, 1); m.no(Error('network')); }
   if (what === 'leave') { spend('leaves'); tab.location.hash = ''; tab.on.hashchange(); }
   if (what === 'return') { tab.location.hash = '#p'; tab.on.hashchange(); }
@@ -145,7 +146,7 @@ async function step(w, [what, id, i]) {
 const SAY = {
   open: () => 'You open the paper in a new tab', write: (t, v) => `You type "${v}" in tab ${t}`, clear: t => `You press "Clear my answer" in tab ${t}`,
   timer: t => `Tab ${t} starts a save, half a second after the change`, sync: t => `Tab ${t} saves`, poll: t => `Tab ${t} tries the save again`, arrive: t => `The save from tab ${t} reaches gym.py`,
-  reply: t => `Tab ${t} gets the reply`, refused: t => `The save from tab ${t} never reaches gym.py`, 'reply lost': t => `gym.py saves for tab ${t}, but the reply is lost`,
+  loaded: t => `The paper appears in tab ${t}`, reply: t => `Tab ${t} gets the reply`, refused: t => `The save from tab ${t} never reaches gym.py`, 'reply lost': t => `gym.py saves for tab ${t}, but the reply is lost`,
   leave: t => `You go to "All papers" in tab ${t}`, return: t => `You open the paper again in tab ${t}`, close: t => `You close tab ${t}, and its last save gets through`, kill: t => `Tab ${t} dies without a last save`,
 };
 const tell = path => { let v = 0; return path.map((e, i) => `  ${i + 1}. ${SAY[e[0]](e[1], e[0] === 'write' ? `v${++v}` : '')}.`).join('\n'); };
