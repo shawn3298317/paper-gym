@@ -130,6 +130,42 @@ class T(unittest.TestCase):
         self.assertEqual(gym.rev(A)["studio"], good)
         self.assertTrue(gym.undo(A)); self.assertEqual((gym.LIB / A / "studio.json").read_bytes(), was)
 
+    def test_undo_never_uses_a_snapshot_that_was_cut_short(self):
+        was, real = tree(gym.LIB / A), gym.os.replace
+        for n in range(len(gym.light(gym.LIB / A)) + 1):
+            left = [n]
+
+            def dies(*a):
+                if not left[0]:
+                    raise KeyboardInterrupt
+                left[0] -= 1; real(*a)
+            gym.os.replace = dies
+            try:
+                gym.snapshot(A)
+            except KeyboardInterrupt:
+                pass
+            finally:
+                gym.os.replace = real
+            self.assertFalse(gym.rev(A)["undo"]); self.assertFalse(gym.undo(A)); self.assertEqual(tree(gym.LIB / A), was)
+
+    def test_plain_answer_stands_when_i_edit_the_paper_meanwhile(self):
+        with during_run(lambda: edit(A, lambda s, x: s.update(short="MINE"))):
+            ask("why?")
+        self.assertEqual(last()["from"], "claude")
+
+    def test_repair_is_accepted_when_it_uncovers_an_older_gap(self):
+        (gym.LIB / A / "text.md").write_text("no numbers here")
+        edit(A, lambda s, x: x["bet"].update(minutes="five"))
+
+        def repair(d, *a, **k):
+            f = d / "studio.json"; f.write_text(f.read_text().replace('"five"', "5")); return True, "fixed"
+        real, gym.run_claude = gym.run_claude, repair
+        try:
+            ask("fix it")
+        finally:
+            gym.run_claude = real
+        self.assertEqual(last()["from"], "claude"); self.assertEqual(gym.check(A).broken, [])
+
     def test_a_crash_in_a_run_is_reported_once(self):
         def boom():
             raise RuntimeError("boom")
@@ -201,6 +237,7 @@ class T(unittest.TestCase):
         bad = {
             "minutes": lambda s, x: x["stall"].update(minutes=float("nan")),
             "minutes ": lambda s, x: x["stall"].update(minutes="<b>4</b>"),
+            "id": lambda s, x: x["stall"].update(id="constructor"),
             "intro": lambda s, x: x["stall"].update(intro=["x"]),
             "hints": lambda s, x: x["credit"].update(hints=3),
             "tol": lambda s, x: x["credit"].update(tol=float("inf")),
