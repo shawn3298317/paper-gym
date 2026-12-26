@@ -219,6 +219,10 @@ class Player(unittest.TestCase):
         self.assertEqual(p.locator("iframe").count(), 0)
         p.click("[data-go=credit]"); self.assertIn("Pass credit", p.inner_text("h1"))
 
+    def test_unverified_paper_says_so(self):
+        p = self.open("stall"); p.click("text=Not checked against the paper")
+        self.assertIn("text.md is missing", p.inner_text("details")); p.close()
+
     def test_blindspots_list_what_was_missed(self):
         p = self.open("credit"); p.fill("#num", "9"); p.click("[data-num]"); p.fill("#num", "0.47"); p.click("[data-num]")
         p.click('[data-go="@end"]'); self.assertIn("Pass credit", p.inner_text("#main"))
