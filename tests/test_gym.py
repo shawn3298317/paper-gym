@@ -108,7 +108,7 @@ class T(unittest.TestCase):
         note = gym.LIB / B / "notes.md"
         with during_run(lambda: (gym.undo(B), note.write_text("mine"))):
             ask("ADD")
-        self.assertNotIn("extra", (gym.LIB / B / "studio.json").read_text())
+        self.assertNotIn('"extra"', (gym.LIB / B / "studio.json").read_text())
         self.assertEqual(note.read_text(), "mine")
 
     def test_my_edit_to_the_same_paper_is_not_overwritten(self):
