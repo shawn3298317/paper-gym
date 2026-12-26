@@ -262,14 +262,12 @@ class T(unittest.TestCase):
 
     def proven_paper(self):
         """SAO with every quote and claim in place, against a small stand-in for the paper."""
-        numbers = "97.3 95.0 90.6 79.8 29.8 27.0 74.8 55.3 93.5"
+        numbers = "97.3 95.0 90.6 84.2 79.8 29.8 27.0 74.8 74.5 69.8 55.3 93.5"
         (gym.LIB / A / "text.md").write_text(f"Scores were {numbers}. The group must wai-\nt.")
 
         def fill(s, x):
             for e in s["exercises"]:
                 e["evidence"] = [{"where": "1", "quote": "group must wait"}]
-            x["bet"]["derived"] = [{"value": 6.7, "from": "97.3 - 90.6"}]
-            x["judge"]["derived"] = [{"value": 3.8, "from": "97.3 - 93.5"}]
         edit(A, fill)
         self.claims([{"claim": "c", "where": "1", "quote": "group must wait", "strength": "weak"}])
 
