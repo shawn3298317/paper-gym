@@ -186,6 +186,14 @@ class T(unittest.TestCase):
                 self.assertEqual(gym.undo(A), now == v2); self.assertEqual(gym.contents(gym.LIB / A), v1)
             reset()
 
+    def test_a_killed_publish_is_rolled_back_at_the_next_start(self):
+        v1 = gym.contents(gym.LIB / A); gym.snapshot(A); edit(A, lambda s, x: s.update(short="HALF"))
+        gym.settle_all(); self.assertEqual(gym.contents(gym.LIB / A), v1); self.assertFalse(gym.rev(A)["undo"])
+
+    def test_visual_that_is_not_text_is_refused(self):
+        (gym.LIB / A / "visuals" / "band.js").write_bytes(b"function mount(el, gym) {} // \xff")
+        self.assertTrue(gym.check(A).broken)
+
     def test_plain_answer_stands_when_i_edit_the_paper_meanwhile(self):
         with during_run(lambda: edit(A, lambda s, x: s.update(short="MINE"))):
             ask("why?")
@@ -276,6 +284,7 @@ class T(unittest.TestCase):
             "minutes": lambda s, x: x["stall"].update(minutes=float("nan")),
             "minutes ": lambda s, x: x["stall"].update(minutes="<b>4</b>"),
             "id": lambda s, x: x["stall"].update(id="constructor"),
+            "huge": lambda s, x: x["stall"].update(minutes=10 ** 400),
             "node id": lambda s, x: x["map"]["nodes"][0].update(id="constructor"),
             "check id": lambda s, x: s.update(check=[{"id": "constructor", "q": "q"}]),
             "intro": lambda s, x: x["stall"].update(intro=["x"]),

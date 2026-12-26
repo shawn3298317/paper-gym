@@ -12,7 +12,7 @@
 
 Standard library only. Models are reached only through the `claude` command.
 """
-import argparse, collections, concurrent.futures as cf, contextlib, fcntl, hashlib, json, math, os, re, shutil, subprocess, sys, tempfile, threading, time, urllib.request, zipfile
+import argparse, collections, concurrent.futures as cf, contextlib, fcntl, hashlib, json, os, re, shutil, subprocess, sys, tempfile, threading, time, urllib.request, zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -51,7 +51,7 @@ def write_atomic(path, text):
 TEXT, NUM, WHOLE, FLAG, KEY = "text", "a number", "a whole number", "true or false", "text other than `constructor`"
 KIND = {
     TEXT: lambda v: isinstance(v, str),
-    NUM: lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v),
+    NUM: lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and -1e15 < v < 1e15,
     WHOLE: lambda v: isinstance(v, int) and not isinstance(v, bool),
     FLAG: lambda v: isinstance(v, bool),
     KEY: lambda v: isinstance(v, str) and v not in ("", "constructor"),  # the player looks things up by id, and every JavaScript object has a constructor
@@ -196,7 +196,11 @@ def visual_faults(d, name):
     f = d / "visuals" / f"{name}.js"
     if not NAME.match(name) or not f.exists():
         return [f"visuals/{name}.js does not exist"]
-    if not re.search(r"function\s+mount\s*\(", f.read_text("utf8", "replace")):
+    try:
+        code = f.read_text("utf8")
+    except UnicodeDecodeError:
+        return [f"visuals/{name}.js is not UTF-8 text"]
+    if not re.search(r"function\s+mount\s*\(", code):
         return [f"visuals/{name}.js must define function mount(el, gym)"]
     return []
 
@@ -305,6 +309,13 @@ def settle(pid):
     for snap in (HIST / pid).glob("*.live"):
         replace(paper_dir(pid), snap)
         drop(snap)
+
+
+def settle_all():
+    with one_writer():
+        for d in HIST.glob("*"):
+            if (LIB / d.name).is_dir():
+                settle(d.name)
 
 
 def publish(pid, d, was):
@@ -456,6 +467,8 @@ def agent_loop():
 
 
 def compile_papers(pids):
+    settle_all()
+
     def one(pid):
         if not (paper_dir(pid) / "text.md").exists():
             return pid, False, "run `add` first"
@@ -591,6 +604,7 @@ class App(BaseHTTPRequestHandler):
 def up(with_agent=True):
     for d in (LIB, STATE, THREADS, HIST, WORK):
         d.mkdir(exist_ok=True)
+    settle_all()
     for d in WORK.iterdir():  # left by a run that was killed; a live `compile` is never a day old
         if not d.name.startswith("failed-") and time.time() - d.stat().st_mtime > 86400:
             shutil.rmtree(d, ignore_errors=True)
