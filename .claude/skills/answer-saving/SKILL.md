@@ -1,6 +1,6 @@
 ---
 name: answer-saving
-description: "Checks that paper-gym never loses an answer, by running the real saving code of the player in every order of events within a bound. Use before and after any change to how player/index.html stores, merges, retries or clears answers, or to PUT state in gym.py, and when someone reports a lost, old or returning answer."
+description: "Checks that paper-gym never loses an answer, by running the real saving code of the player in every order of events within a bound. Use before and after any change to how player/index.html stores, merges, retries or clears answers, or to PUT state in gym.py, and when someone reports a lost or outdated answer."
 ---
 
 # Answer saving
@@ -19,11 +19,11 @@ Yes, if it touches any of these:
 | `player/index.html` | the `pagehide` and `hashchange` listeners, the 2-second poll, the `again` click, the `w` and `k` inputs |
 | `gym.py` | the `("PUT", "state")` branch in `App.go` |
 
-**Last confirmed in step with the code:** `38d8ad84aa79b0e273d220d1ba9a381563d2c9c4`
+**Last confirmed in step with the code:** `31e8531f0152e529f0804dae9f89d62694f47882`
 
 See what changed since then:
 
-    git diff 38d8ad84aa79b0e273d220d1ba9a381563d2c9c4 -- player/index.html gym.py
+    git diff 31e8531f0152e529f0804dae9f89d62694f47882 -- player/index.html gym.py
 
 If git does not know that commit, treat the check as out of step and follow "Update the check".
 
@@ -73,6 +73,7 @@ A failure prints the shortest story that loses an answer, one event per line. Fi
 ## What a pass does not cover
 
 - More tabs, answers, clears or failures than the scope line says. `--wide` is not complete. On 2026-12-26 it covered every order of up to 10 steps for exercise answers.
+- An answer that comes back. If `gym.py` saves but its reply is lost, text that you corrected or cleared right after can return. Nothing is lost, so no rule catches it. A new rule would need the player to know that its last save may have arrived.
 - Two writes in the same millisecond, or a computer clock that jumps backwards. Both can make an older answer count as the newest.
 - More than one exercise at a time, parked exercises, minutes spent, and a question that changes while you answer it. `tests/test_player.py` has cases for some of these.
 - A full or disabled `localStorage`, a hand edit of `state/`, two `gym.py` processes, or a power cut while `gym.py` writes its file.
