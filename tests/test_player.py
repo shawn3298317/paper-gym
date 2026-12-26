@@ -77,6 +77,36 @@ class Player(unittest.TestCase):
         self.assertTrue(self.until(lambda: self.saved().get("judge", {}).get("v", {}).get("r0") == "one backbone"))
         self.assertIn("credit", self.saved()); self.assertEqual(a.input_value("#r0"), "one backbone")
 
+    def type_reason(self, p, text):
+        p.fill("#r0", text); self.assertTrue(self.until(lambda: self.reason() == text))
+
+    def reason(self):
+        return self.saved().get("judge", {}).get("v", {}).get("r0")
+
+    def test_clearing_in_one_tab_does_not_delete_a_newer_answer(self):
+        a = self.open("judge"); self.type_reason(a, "first")
+        b = self.open("judge"); self.type_reason(b, "second")
+        a.click("[data-again]")
+        self.until(lambda: False, 3)
+        self.assertEqual(self.reason(), "second")
+
+    def test_work_from_one_paper_never_lands_in_another(self):
+        shutil.copytree(self.root / "library" / A, self.root / "library" / "other")
+        f = self.root / "library" / "other" / "studio.json"; s = json.loads(f.read_text()); s["id"] = "other"; f.write_text(json.dumps(s))
+        (self.root / "state").mkdir(exist_ok=True); other = self.root / "state" / "other.json"
+        other.write_text(json.dumps({"check": {"theme": "other's text"}}))
+        p = self.open("judge"); self.stop(); p.fill("#r0", "for SAO"); p.wait_for_selector("text=Not saved yet")
+        p.evaluate("location.hash = 'other'"); p.wait_for_timeout(500); self.start(); p.wait_for_timeout(5000)
+        self.assertEqual(json.loads(other.read_text()), {"check": {"theme": "other's text"}})
+        p.close(); p = self.open("judge"); self.assertEqual(p.input_value("#r0"), "for SAO")
+
+    def test_an_idle_tab_does_not_bring_back_a_first_version_answer(self):
+        (self.root / "state").mkdir(exist_ok=True)
+        (self.root / "state" / f"{A}.json").write_text(json.dumps({"n": 1, "a": {"judge": {"sig": "5b0e4c321f", "v": {"r0": "old"}}}}))
+        a, b = self.open("credit"), self.open("judge")
+        b.click("[data-again]"); self.type_reason(b, "new"); a.click("[data-go=band]"); self.until(lambda: False, 2)
+        self.assertEqual(self.reason(), "new"); self.assertNotIn("old", self.saved()["judge"])
+
     def test_answer_given_while_the_server_is_down_is_saved_later(self):
         p = self.open("judge"); self.stop()
         p.fill("#r0", "kept"); p.wait_for_selector("text=Not saved yet")
@@ -102,8 +132,12 @@ class Player(unittest.TestCase):
         p = self.open("judge"); p.fill("#r0", "mine"); self.until(lambda: "judge" in self.saved()); p.close()
         self.edit(lambda x, s: x["judge"]["claims"][0].update(text="Another claim."))
         p = self.open("judge"); p.wait_for_selector("text=This question changed")
-        p.type("#r0", "new"); p.click("[data-earlier]")
-        self.assertEqual(p.input_value("#r0"), "mine")
+        self.type_reason(p, "new"); p.close()
+        self.edit(lambda x, s: x["judge"]["claims"][0].update(text="A third claim."))
+        p = self.open("judge"); p.fill("#r0", "newest"); seen = []
+        for _ in range(3):
+            p.click("[data-earlier]"); seen.append(p.input_value("#r0"))
+        self.assertEqual(seen, ["new", "mine", "newest"])
 
     def test_answers_stamped_by_the_first_version_still_count(self):
         (self.root / "state").mkdir(exist_ok=True)
@@ -131,6 +165,14 @@ class Player(unittest.TestCase):
             self.visual(f"function mount(el, gym) {{ el.textContent = 'x'; {js} }}")
             p = self.open("test"); p.wait_for_timeout(700); p.close()
         self.assertEqual(hits, [])
+
+    def test_visual_has_no_webrtc(self):
+        for js in ("", "const f = document.createElement('iframe'); f.srcdoc = '<script>parent.postMessage(typeof RTCPeerConnection, \"*\")<\\/script>'; el.append(f);"):
+            shutil.copy(SRC / "library" / A / "studio.json", self.root / "library" / A)
+            self.visual("function mount(el, gym) { onmessage = e => { if (e.data !== 'ping') gym.answer(e.data) }; " + (js or "gym.answer(typeof RTCPeerConnection);") + " setTimeout(() => gym.answer('no frame'), 1500) }")
+            p = self.open("test"); self.until(lambda: self.saved().get("test"), 5); p.close()
+            self.assertIn(self.saved()["test"]["v"]["answered"], ("undefined", "no frame"))
+            (self.root / "state" / f"{A}.json").unlink()
 
     def test_looping_visual_is_removed_and_the_page_keeps_working(self):
         self.visual("function mount(el, gym) { el.textContent = 'x'; setTimeout(() => { for (;;); }, 300) }")
