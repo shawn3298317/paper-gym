@@ -9,9 +9,9 @@ SAO is included as a worked example. Add a batch:
     python3 gym.py add 2510.13786 2606.16062 2503.14476
     python3 gym.py compile 2510.13786 2606.16062 2503.14476
 
-Leave comments in the app while it runs. The agent waits without using any model, picks up a message within a few seconds, edits only that paper, and replies in the same thread. Undo restores the version before its last change.
+Leave comments in the app while it runs. The agent waits without using any model, picks up a message within a few seconds, edits a private copy of that paper, and replies in the same thread. The change goes live only if it passes the checker and you did not edit the paper in the meantime. Undo restores the version before the last change.
 
-- Data: `library/` content, `state/` answers, `threads/` messages, `history/` snapshots.
+- Data: `library/` content, `state/` answers, `threads/` messages, `history/` snapshots, `.work/` copies the agent is editing and drafts from failed compiles.
 - Backup: `python3 gym.py backup ~/Backups` or `python3 gym.py backup gs://your-bucket/gym`. PDFs are left out.
 - Tests: `python3 tests/test_gym.py`
 - `ANTHROPIC_API_KEY` is removed from the agent's environment, so it uses your Claude login. If Claude Code ever makes `--bare` the default for `-p`, that login stops working there; the agent will show an error in the thread.
