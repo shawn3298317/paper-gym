@@ -12,3 +12,4 @@ threads/
 __pycache__/
 .DS_Store
 .work/
+.venv/

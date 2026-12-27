@@ -1,0 +1,15 @@
+[project]
+name = "paper-gym"
+version = "0"
+description = "A local study app for papers"
+requires-python = ">=3.10"
+dependencies = []  # the app itself uses only the standard library
+
+[dependency-groups]
+dev = [
+    "numpy",       # "Write it" exercises
+    "playwright",  # tests/test_player.py
+]
+
+[tool.uv]
+package = false

@@ -1,8 +1,12 @@
 # Paper gym
 
-Needs Python 3.10+, `pdftotext` (`brew install poppler`) and Claude Code, signed in with your normal account.
+You need [uv](https://docs.astral.sh/uv/), `pdftotext`, and Claude Code signed in with your normal account.
 
-    python3 gym.py up            # then open http://localhost:8765
+    brew install uv poppler
+    uv sync                      # Python, NumPy and Playwright, into .venv
+    uv run gym.py up             # then open http://localhost:8765
+
+The app itself uses only the standard library, so `python3 gym.py ...` also works with Python 3.10 or later. NumPy is for the coding exercises. Save your solution to a file and run it with `uv run solution.py`.
 
 SAO is included as a worked example. Its quotes are not filled in yet, so `check` fails for it and the app shows a notice. Run `python3 gym.py add 2607.07508` to download the paper, then ask for the quotes in the app.
 
@@ -15,7 +19,7 @@ Leave comments in the app while it runs. The agent waits without using any model
 
 - Data: `library/` content, `state/` answers, `threads/` messages, `history/` snapshots, `.work/` copies the agent is editing and drafts from failed compiles.
 - Backup: `python3 gym.py backup ~/Backups` or `python3 gym.py backup gs://your-bucket/gym`. PDFs are left out.
-- Tests: `python3 tests/test_gym.py`. Browser tests: `python3 tests/test_player.py`, which needs `pip install playwright` and `playwright install chromium`.
+- Tests: `uv run tests/test_gym.py`. Browser tests: `uv run playwright install chromium` once, then `uv run tests/test_player.py`.
 - `ANTHROPIC_API_KEY` is removed from the agent's environment, so it uses your Claude login. If Claude Code ever makes `--bare` the default for `-p`, that login stops working there; the agent will show an error in the thread.
 - Another port: `GYM_PORT=9000 python3 gym.py up`
 
