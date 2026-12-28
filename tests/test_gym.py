@@ -558,6 +558,78 @@ class T(unittest.TestCase):
         for i in ("../x", "a/b", "", ".."):
             self.assertRaises(ValueError, gym.paper_dir, i)
 
+    def test_atlas_progress_is_saved_like_answers(self):
+        with server() as call:
+            self.assertEqual(call("GET", "/api/atlas"), (200, {"atlas": None, "state": {}}))
+            (gym.LIB / "atlas.json").write_text('{"RANK": ["x"]}')
+            self.assertEqual(call("PUT", "/api/atlas/state", {"done": {"x": 1}, "base": 0}), (200, {"n": 1}))
+            self.assertEqual(call("PUT", "/api/atlas/state", {"done": {}, "base": 0})[0], 409)
+            self.assertEqual(call("GET", "/api/atlas"), (200, {"atlas": {"RANK": ["x"]}, "state": {"done": {"x": 1}, "n": 1}}))
+            self.assertEqual({p["id"] for p in call("GET", "/api/papers")[1]}, {A, B})
+
+    def test_compile_starts_from_the_app_only_with_the_agent_on(self):
+        ran, popen, add = [], gym.subprocess.Popen, gym.add
+        gym.subprocess.Popen = lambda cmd, **k: ran.append(cmd[2:])
+        try:
+            with server() as call:
+                self.assertEqual(call("POST", f"/api/papers/{B}/compile", {})[0], 409); self.assertEqual(ran, [])
+                gym.agent["on"] = True
+                self.assertEqual(call("POST", f"/api/papers/{B}/compile", {})[0], 409)  # nothing to read yet
+                (gym.LIB / B / "text.md").write_text("x")
+                self.assertEqual(call("POST", f"/api/papers/{B}/compile", {})[0], 200); self.assertEqual(ran, [["compile", B]])
+        finally:
+            gym.subprocess.Popen, gym.add, gym.agent["on"] = popen, add, False
+
+    def test_paper_is_added_from_a_link(self):
+        ran, popen, add = [], gym.subprocess.Popen, gym.add
+        gym.subprocess.Popen, gym.agent["on"] = (lambda cmd, **k: ran.append(cmd[2:])), True
+        gym.add = lambda pid: ((gym.LIB / pid).mkdir(), (gym.LIB / pid / "text.md").write_text("x"))
+        try:
+            with server() as call:
+                self.assertEqual(call("POST", "/api/papers", {"source": "https://arxiv.org/pdf/2503.14476v2"}), (200, {"id": "2503.14476"}))
+                self.assertEqual(ran, [["compile", "2503.14476"]])
+                for bad in ("hello", "", "../../etc", None):
+                    self.assertEqual(call("POST", "/api/papers", {"source": bad})[0], 400)
+
+                def refuse(pid):
+                    sys.exit("arXiv did not return a PDF.")
+                gym.add = refuse
+                self.assertEqual(call("POST", "/api/papers", {"source": "2503.99999"}), (400, {"error": "arXiv did not return a PDF."}))
+        finally:
+            gym.subprocess.Popen, gym.add, gym.agent["on"] = popen, add, False
+
+    def test_failed_download_leaves_no_empty_paper(self):
+        real = gym.urllib.request.urlopen
+
+        def offline(*a, **k):
+            raise OSError("offline")
+        gym.urllib.request.urlopen = offline
+        try:
+            with self.assertRaises(SystemExit):
+                gym.add("2503.99999")
+        finally:
+            gym.urllib.request.urlopen = real
+        self.assertFalse((gym.LIB / "2503.99999").exists())
+
+    def test_only_built_files_are_served(self):
+        web = gym.WEB; (web / "paper").mkdir(parents=True, exist_ok=True)
+        (web / "index.html").write_text("home"); (web / "paper" / "index.html").write_text("paper"); (web / "a.js").write_text("js")
+        (gym.ROOT / "secret.txt").write_text("no")
+
+        def get(path):
+            c = http.client.HTTPConnection("127.0.0.1", port); c.request("GET", path); r = c.getresponse()
+            return r.status, r.getheader("Content-Type"), r.read()
+        srv = gym.ThreadingHTTPServer(("127.0.0.1", 0), gym.App); port = srv.server_address[1]
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            self.assertEqual(get("/"), (200, "text/html; charset=utf-8", b"home"))
+            self.assertEqual(get("/paper/?id=x")[2], b"paper"); self.assertEqual(get("/paper?id=x")[2], b"paper")
+            self.assertTrue(get("/a.js")[1].startswith("text/javascript"))
+            for path in ("/../../secret.txt", "/%2e%2e/%2e%2e/secret.txt", "/..%2f..%2fsecret.txt", "/nothing", "/%00"):
+                self.assertEqual(get(path)[0], 404, path)
+        finally:
+            srv.shutdown(); srv.server_close()
+
     def test_server_is_local_only_and_tabs_do_not_overwrite(self):
         with server() as call:
             self.assertEqual(call("GET", "/api/papers", Host="evil.example")[0], 403)

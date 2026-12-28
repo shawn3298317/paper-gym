@@ -1,45 +1,47 @@
-// Runs the real player code from player/index.html in every order of events within a bound, and looks for a lost answer.
-// Usage: node check.mjs [--deep | --wide | --bound JSON] [--minutes N] [--mutants | --mutant NAME] [--kind a|check] [--player FILE]
-// Node 18 or later. No packages. See SKILL.md in this folder.
+// Runs the real saving code from web/lib/answers.ts in every order of events within a bound, and looks for a lost answer.
+// Usage: node check.mjs [--deep | --wide | --bound JSON] [--minutes N] [--mutants | --mutant NAME] [--kind a|check] [--file FILE]
+// Node 22.13 or later. No packages. See SKILL.md in this folder.
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { stripTypeScriptTypes } from 'node:module';
+import { availableParallelism } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const arg = n => { const i = process.argv.indexOf(n); return i < 0 ? undefined : process.argv[i + 1] ?? true; };
-const FILE = arg('--player') || join(HERE, '../../../player/index.html');
+const FILE = arg('--file') || join(HERE, '../../../web/lib/answers.ts');
+process.removeAllListeners('warning'); // stripping types is still marked experimental in some versions
 
 // ---------------------------------------------------------------- the real code, with a stand-in for the page
-// Each mutant breaks one guard in the player or the server. The check must find a lost answer in every one.
+// Each mutant breaks one guard in the saving code or the server. The check must find a lost answer in every one.
 export const MUTANTS = {
-  'clear-beats-unseen-answer': ['won=t===undefined||m!==undefined&&mt>tt', 'won=mt>tt'],
-  'loser-is-dropped': ["if(l!==undefined&&k==='a')", "if(false)"],
-  'no-browser-copy': ['if(dirty)localStorage.setItem(', 'if(false)localStorage.setItem('],
-  'browser-copy-removed-unread': ['if(localStorage.getItem(o)===text)', 'if(true)'],
-  'typing-during-a-save-forgotten': ['if(dirty===at)dirty=0', 'dirty=0'],
-  'older-answer-wins': ['mt>tt,l=won', 'mt<tt,l=won'],
-  'typing-during-a-conflict-forgotten': ['adopt(S,seen.at,theirs)', 'adopt(sent,seen.at,theirs)'],
-  'conflict-takes-server-copy': ['adopt(S,seen.at,theirs)', 'S=theirs'],
+  'clear-beats-unseen-answer': ['const won = t === undefined || (m !== undefined && mineAt > theirsAt)', 'const won = mineAt > theirsAt'],
+  'loser-is-dropped': ['if (loser !== undefined && kind === "a")', 'if (false)'],
+  'no-browser-copy': ['if (this.dirty) localStorage.setItem(', 'if (false) localStorage.setItem('],
+  'browser-copy-removed-unread': ['if (localStorage.getItem(k) === text)', 'if (true)'],
+  'typing-during-a-save-forgotten': ['if (this.dirty === at) this.dirty = 0', 'this.dirty = 0'],
+  'older-answer-wins': ['mineAt > theirsAt);', 'mineAt < theirsAt);'],
+  'typing-during-a-conflict-forgotten': ['this.adopt(this.state, this.seen.at, theirs)', 'this.adopt(sent, this.seen.at, theirs)'],
+  'conflict-takes-server-copy': ['this.adopt(this.state, this.seen.at, theirs)', 'this.state = theirs'],
   'server-accepts-stale-save': 'server',
-  'merges-share-a-stamp': ['won?mt:tt)+Math.random()/2', 'won?mt:tt)+.001'],
+  'merges-share-a-stamp': ['mineAt : theirsAt) + Math.random() / 2', 'mineAt : theirsAt) + 0.001'],
+  'last-save-forgotten-when-leaving': ['this.left = s.flush().then(', 'this.left = Promise.resolve(s["dirty"] = 0, s["stash"]()).then('],
 };
 
 function factory(mutant) {
-  let src = readFileSync(FILE, 'utf8').split('<script>\n')[1].split('</script></body>')[0];
-  const swap = (a, b) => { if (src.split(a).length !== 2) throw Error(`expected exactly one ${JSON.stringify(a)} in the player; update check.mjs`); src = src.replace(a, () => b); };
+  let src = readFileSync(FILE, 'utf8');
+  const swap = (a, b) => { if (src.split(a).length !== 2) throw Error(`expected exactly one ${JSON.stringify(a)} in ${FILE}; update check.mjs`); src = src.replace(a, () => b); };
   if (Array.isArray(MUTANTS[mutant])) swap(...MUTANTS[mutant]);
-  // Drawing does not write answers, so it is switched off. Everything else runs as shipped.
-  swap('\nroute();\n}', '\ndraw=side=nav=bar=foot=toast=()=>{};hook(()=>({S,P,pid,seen,dirty,timer:!!timer,stashed}));route();\n}');
-  return new Function('document', 'localStorage', 'fetch', 'setTimeout', 'clearTimeout', 'setInterval', 'addEventListener', 'location', 'matchMedia', 'scrollTo', 'Date', 'Math', 'hook', src);
+  src = stripTypeScriptTypes(src).replace(/^export /gm, '');
+  return new Function('localStorage', 'fetch', 'setTimeout', 'clearTimeout', 'addEventListener', 'Date', 'Math', `${src}\nreturn new Desk();`);
 }
 
-const PAPER = { short: 's', exercises: [{ id: 'q', type: 'write', sig: '2-q', title: 'Q', minutes: 1, prompt: '' }] };
-const REV = { studio: 's', events: 0, agent: {} };
+const Q = { id: 'q', sig: '2-q' };
+const SOURCE = { id: 'p', url: '/api/papers/p', questions: () => [Q], state: reply => reply.state, finished: (q, v) => !!v.ok };
 const copy = v => v === undefined ? undefined : JSON.parse(JSON.stringify(v));
 const settled = () => new Promise(r => setImmediate(r));
-const element = () => ({ innerHTML: '', className: '', textContent: '', hidden: false, style: {}, dataset: {}, isConnected: true, contains: () => false, focus() {}, insertAdjacentHTML() {} });
 
 class World {
   constructor(run, kind, order, serverMutant) {
@@ -59,24 +61,18 @@ class World {
     return { status: 200, j: { n: this.server.n } };
   }
   open() {
-    let name;
-    const w = this, tab = { id: ++this.opened, wire: [], on: {}, every: {}, timer: null, queued: false };
+    const w = this, tab = { id: ++this.opened, wire: [], on: {}, timer: null, queued: false };
     class Clock extends Date { static now() { return w.now; } }
-    const doc = { hidden: false, activeElement: null, body: element(), querySelector: element, querySelectorAll: () => [], getElementById: () => null, createElement: element, addEventListener: (e, f) => { tab.on[e] = f; } };
     const fetch = (url, o = {}) => {
-      const path = url.replace('/api/papers', '');
       if (o.keepalive) { w.save(JSON.parse(o.body)); return new Promise(() => {}); }
-      if (path === '') return reply(200, []);
-      if (path.endsWith('/rev')) return reply(200, REV);
-      if (path.endsWith('/state')) return new Promise((yes, no) => tab.wire.push({ what: 'save', body: JSON.parse(o.body), yes, no }));
-      return new Promise((yes, no) => tab.wire.push({ what: 'load', answer: { status: 200, j: { studio: copy(PAPER), errors: [], warnings: [], threads: [], rev: REV, state: copy(w.server) } }, yes, no }));
+      if (url === `${SOURCE.url}/state`) return new Promise((yes, no) => tab.wire.push({ what: 'save', body: JSON.parse(o.body), yes, no }));
+      if (url === SOURCE.url) return new Promise((yes, no) => tab.wire.push({ what: 'load', answer: { status: 200, j: { state: copy(w.server) } }, yes, no }));
+      throw Error(`the saving code uses a new address, ${url}; add it to check.mjs`);
     };
-    const reply = (status, j) => Promise.resolve({ ok: status < 400, status, json: async () => copy(j) });
     tab.deliver = m => m.yes({ ok: m.answer.status < 400, status: m.answer.status, json: async () => copy(m.answer.j) });
-    tab.location = { hash: '#p' };
-    this.run(doc, this.store, fetch, (f, ms) => { if (ms !== 500) throw Error(`the player uses a new timer of ${ms} ms; add it to events in check.mjs`); tab.timer = f; return 1; }, id => { if (id === 1) tab.timer = null; }, (f, ms) => { tab.every[ms] = f; },
-      (e, f) => { tab.on[e] = f; }, tab.location, () => ({ addEventListener() {} }), () => {}, Clock, Object.create(Math, { random: { value: () => { const x = w.random(); name ??= x; return x; } } }), get => { tab.get = get; });
-    tab.copy = `gym:p:${name.toString(36).slice(2)}`; // the key this tab's browser copy has, see TAB in the player
+    tab.desk = this.run(this.store, fetch, (f, ms) => { if (ms !== 500 || tab.timer) throw Error(`the saving code uses a new timer of ${ms} ms; add it to events in check.mjs`); tab.timer = f; return 1; }, id => { if (id === 1) tab.timer = null; },
+      (e, f) => { tab.on[e] = f; }, Clock, Object.create(Math, { random: { value: () => w.random() } }));
+    tab.desk.open(SOURCE);
     this.tabs.push(tab);
     return tab;
   }
@@ -91,10 +87,10 @@ class World {
 function events(w, bound) {
   const out = [], can = k => (w.left[k] || 0) < bound[k];
   if (w.opened < bound.tabs && w.tabs.length < bound.live) out.push(['open']);
-  for (const { id, wire, timer, get, queued } of w.tabs) {
-    const s = get(), ready = s.pid && s.P && s.S.a;
+  for (const { id, wire, timer, desk, queued } of w.tabs) {
+    const s = desk.current, ready = s?.questions;
     if (ready && can('writes')) out.push(['write', id]);
-    if (ready && w.kind === 'a' && can('clears') && s.S.a.q) out.push(['clear', id]);
+    if (ready && w.kind === 'a' && can('clears') && s.state.a.q) out.push(['clear', id]);
     if (bound.whole) { if (ready && s.dirty) out.push(['sync', id]); } else if (timer && !(queued && wire.length)) out.push(['timer', id]);
     if (!bound.whole && ready && s.dirty && !timer && !wire.length) out.push(['poll', id]);
     if (!bound.whole) wire.forEach((m, i) => {
@@ -102,7 +98,7 @@ function events(w, bound) {
       if (m.answer) { out.push([m.what === 'load' ? 'loaded' : 'reply', id, i]); if (m.what === 'save' && can('faults')) out.push(['reply lost', id, i]); }
     });
     if (ready && can('leaves')) out.push(['leave', id]);
-    if (!s.pid && !wire.length) out.push(['return', id]);
+    if (!s) out.push(['return', id]); // also while the last save is still on its way
     out.push(['close', id], ['kill', id]);
   }
   return out;
@@ -110,32 +106,32 @@ function events(w, bound) {
 
 async function finish(w, tab) {
   for (let i = 0; i < 60; i++) {
-    const m = tab.wire[0], s = tab.get();
+    const m = tab.wire[0], s = tab.desk.current;
     if (m) await step(w, [m.answer ? 'reply' : 'arrive', tab.id, 0]);
-    else if (tab.timer || (s.dirty && s.P)) await step(w, [tab.timer ? 'timer' : 'poll', tab.id]);
+    else if (tab.timer || (s?.dirty && s.questions)) await step(w, [tab.timer ? 'timer' : 'poll', tab.id]);
     else return true;
   }
   return false;
 }
 
 async function step(w, [what, id, i]) {
-  const tab = w.tabs.find(t => t.id === id), m = tab?.wire[i], spend = k => { w.left[k] = (w.left[k] || 0) + 1; }, gone = () => { w.tabs = w.tabs.filter(t => t !== tab); };
+  const tab = w.tabs.find(t => t.id === id), s = tab?.desk.current, m = tab?.wire[i], spend = k => { w.left[k] = (w.left[k] || 0) + 1; }, gone = () => { w.tabs = w.tabs.filter(t => t !== tab); };
   w.now += 10; // two events never share a millisecond, and the clock never runs backwards
   if (what === 'open') w.open();
   if (what === 'sync') await finish(w, tab);
   if (what === 'write') {
-    spend('writes'); const v = `v${w.writes.length + 1}`, seen = w.shown(tab.get().S);
+    spend('writes'); const v = `v${w.writes.length + 1}`, seen = w.shown(s.state);
     (w.kind === 'check' ? seen : seen.slice(0, 1)).forEach(x => w.replaced.add(x)); w.writes.push(v);
-    tab.on.input({ target: { value: v, dataset: w.kind === 'check' ? { k: 't' } : { w: '' } } });
+    w.kind === 'check' ? s.note('t', v) : s.put(Q, { t: v });
   }
-  if (what === 'clear') { spend('clears'); w.shown(tab.get().S).forEach(x => w.replaced.add(x)); const b = { dataset: { again: '' } }; tab.on.click({ target: { closest: () => b } }); }
+  if (what === 'clear') { spend('clears'); w.shown(s.state).forEach(x => w.replaced.add(x)); s.clear(Q); }
   if (what === 'timer') { const f = tab.timer; tab.timer = null; tab.queued = tab.wire.length > 0; f(); }
-  if (what === 'poll') tab.every[2000]();
+  if (what === 'poll') s.reached(true);
   if (what === 'arrive') m.answer = w.save(m.body);
   if (what === 'reply' || what === 'loaded') { tab.wire.splice(i, 1); tab.deliver(m); }
   if (what === 'refused' || what === 'reply lost') { spend('faults'); tab.wire.splice(i, 1); m.no(Error('network')); }
-  if (what === 'leave') { spend('leaves'); tab.location.hash = ''; tab.on.hashchange(); }
-  if (what === 'return') { tab.location.hash = '#p'; tab.on.hashchange(); }
+  if (what === 'leave') { spend('leaves'); tab.desk.leave(); }
+  if (what === 'return') tab.desk.open(SOURCE);
   if (what === 'close') { gone(); tab.on.pagehide(); }
   if (what === 'kill') gone();
   await settled();
@@ -174,11 +170,13 @@ function fingerprint(w) {
   const now = w.server.n, fresh = n => (n || 0) === now, bare = ({ n, base, ...o }) => o;
   const keys = Object.keys(w.store), stash = keys.map(k => { const o = JSON.parse(w.store[k]); return { S: bare(o.S), at: o.at }; });
   const tabs = w.tabs.map(t => {
-    const s = t.get();
+    const sessions = [...new Set([t.desk.current, ...t.desk.live])].filter(Boolean).map(s => ({
+      open: s === t.desk.current, ready: !!s.questions, S: bare(s.state), at: s.seen.at, fresh: fresh(s.seen.n), dirty: !!s.dirty, own: keys.indexOf(s.key),
+      found: s.found.map(([k, text]) => w.store[k] === text ? keys.indexOf(k) : 'changed'),
+    }));
     return {
-      home: !s.pid, P: !!s.P, S: bare(s.S), at: s.seen.at, fresh: fresh(s.seen.n), dirty: !!s.dirty, timer: !!t.timer, queued: t.queued, own: keys.indexOf(t.copy),
+      sessions, timer: !!t.timer, queued: t.queued,
       wire: t.wire.map(m => ({ what: m.what, body: m.body && [bare(m.body), fresh(m.body.base)], got: m.answer && [m.answer.status, fresh(m.answer.j.n ?? m.answer.j.state?.n), bare(m.answer.j.state || m.answer.j)] })),
-      stashed: s.stashed.map(([k, text]) => w.store[k] === text ? keys.indexOf(k) : 'changed'),
     };
   });
   const all = copy({ server: bare(w.server), tabs, stash, left: w.left, opened: w.opened, replaced: [...w.replaced].sort() });
@@ -225,15 +223,20 @@ const JOBS = bounds.flatMap(bound => (arg('--kind') ? [arg('--kind')] : ['a', 'c
 const scope = b => `${b.live} tabs open at once and ${b.tabs} in all, ${b.writes} answers, ${b.clears} clears, ${b.faults} lost connections, ${b.leaves} trips to "All papers", ${b.whole ? 'each save in one step' : 'each save in its real steps'}`;
 
 
-// One process per job, two at a time.
-async function all(mutant) {
-  // Merges can only share a stamp when three tabs are open.
-  const todo = mutant === 'merges-share-a-stamp' ? [{ bound: WIDE, kind: 'a', order: 'rising' }] : [...JOBS], out = [];
-  const lane = async () => {
-    for (let job; (job = todo.shift());) out.push({ ...job, ...await new Promise((yes, no) => execFile(process.execPath, [fileURLToPath(import.meta.url), '--job', JSON.stringify({ ...job, mutant, minutes: Number(arg('--minutes') || (arg('--wide') ? 5 : 60)) }), '--player', FILE], { maxBuffer: 1e8 }, (e, text) => e ? no(e) : yes(JSON.parse(text)))) });
-  };
-  await Promise.all([lane(), lane()]);
-  return out;
+// One process per job, on half of the processors.
+let free = Math.max(2, availableParallelism() >> 1);
+const waiting = [];
+async function work(job) {
+  if (free) free--; else await new Promise(go => waiting.push(go));
+  try {
+    return { ...job, ...await new Promise((yes, no) => execFile(process.execPath, [fileURLToPath(import.meta.url), '--job', JSON.stringify(job), '--file', FILE], { maxBuffer: 1e8 }, (e, text) => e ? no(e) : yes(JSON.parse(text)))) };
+  } finally { waiting.length ? waiting.shift()() : free++; }
+}
+function all(mutant) {
+  // Merges can only share a stamp when three tabs are open. Work is only forgotten when leaving if you can leave.
+  const special = { 'merges-share-a-stamp': WIDE, 'last-save-forgotten-when-leaving': { ...base, leaves: 1 } }[mutant];
+  const minutes = Number(arg('--minutes') || (arg('--wide') ? 5 : 60));
+  return Promise.all((special ? [{ bound: special, kind: 'a', order: 'rising' }] : JOBS).map(job => work({ ...job, mutant, minutes })));
 }
 
 if (arg('--server-trace')) {
@@ -250,8 +253,9 @@ if (arg('--server-trace')) {
   console.log(JSON.stringify({ ...await search(j.kind, j.order, j.bound, j.mutant, j.minutes), seconds: (Date.now() - t) / 1000 }));
 } else if (arg('--mutants')) {
   let missed = 0;
-  for (const name of Object.keys(MUTANTS)) {
-    const bad = (await all(name)).filter(r => r.bad).sort((a, b) => a.path.length - b.path.length)[0];
+  const names = Object.keys(MUTANTS), results = await Promise.all(names.map(all));
+  for (const [i, name] of names.entries()) {
+    const bad = results[i].filter(r => r.bad).sort((a, b) => a.path.length - b.path.length)[0];
     if (!bad) missed++;
     console.log(bad ? `caught ${name}: ${bad.bad.split(':')[0]}, ${bad.path.length} steps` : `MISSED ${name}`);
   }

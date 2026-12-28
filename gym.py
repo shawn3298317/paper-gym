@@ -12,12 +12,13 @@
 
 Standard library only. Models are reached only through the `claude` command.
 """
-import argparse, collections, concurrent.futures as cf, contextlib, fcntl, hashlib, json, os, re, shutil, subprocess, sys, tempfile, threading, time, unicodedata, urllib.request, zipfile
+import argparse, collections, concurrent.futures as cf, contextlib, fcntl, hashlib, json, os, re, shutil, subprocess, sys, tempfile, threading, time, unicodedata, urllib.parse, urllib.request, zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 ROOT = Path(os.environ.get("GYM_ROOT", Path(__file__).resolve().parent))
 LIB, STATE, THREADS, HIST, WORK = (ROOT / d for d in ("library", "state", "threads", "history", ".work"))
+WEB = ROOT / "web" / "out"  # the built app
 STATUS = WORK / "status"
 EXAMPLE = "2607.07508"
 CONTRACT = 1
@@ -650,6 +651,9 @@ def warnings(pid):
     return r.notes + r.unproven
 
 
+ATLAS = "@atlas"  # not a possible paper id
+
+
 def rev(pid):
     d = paper_dir(pid)
     h = hashlib.sha1()
@@ -657,6 +661,50 @@ def rev(pid):
         if f.exists():
             h.update(f.read_bytes())
     return {"studio": h.hexdigest()[:12], "events": len(events(pid)), "agent": {"on": agent["on"], "busy": agent["busy"] == pid}, "undo": bool(snapshots(pid)), "compile": progress(pid)}
+
+
+def save_state(name, body):
+    """Replace a file of answers. Refused when it changed since the caller read it, so a second tab cannot overwrite."""
+    with lock:
+        old = read_json(STATE / f"{name}.json", {})
+        if old.get("n", 0) != body.get("base", 0):
+            return 409, old
+        body.pop("base", None)
+        body["n"] = old.get("n", 0) + 1
+        write_atomic(STATE / f"{name}.json", json.dumps(body, indent=1))
+    return 200, {"n": body["n"]}
+
+
+def start_compile(pid):
+    """Compile in a process of its own. It stops with `up`, and the app follows it through its status."""
+    if not agent["on"]:
+        return 409, {"error": "The agent is off. Start the app without --no-agent."}
+    if not (paper_dir(pid) / "text.md").exists():
+        return 409, {"error": f"The text of this paper is missing. Run uv run gym.py add {pid}"}
+    subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "compile", pid], stdin=subprocess.DEVNULL)
+    return 200, {"id": pid}
+
+
+def add_and_compile(source):
+    m = re.search(r"(?<!\d)\d{4}\.\d{4,5}(?!\d)", str(source or ""))
+    if not m:
+        return 400, {"error": "Paste an arXiv link or an id such as 2503.14476."}
+    if not (paper_dir(m[0]) / "text.md").exists():
+        try:
+            add(m[0])
+        except SystemExit as e:
+            return 400, {"error": str(e)}
+    return start_compile(m[0])
+
+
+def built(path):
+    """The file of the built app for a web address, or None."""
+    try:
+        f = (WEB / urllib.parse.unquote(path).lstrip("/")).resolve()
+        f = f / "index.html" if f.is_dir() else f
+        return f if f.is_relative_to(WEB.resolve()) and f.is_file() else None
+    except ValueError:
+        return None
 
 
 class App(BaseHTTPRequestHandler):
@@ -681,8 +729,18 @@ class App(BaseHTTPRequestHandler):
             return self.send(413, {"error": "too large"})
         body = json.loads(self.rfile.read(n)) if n else None
         path = self.path.split("?")[0]
-        if self.command == "GET" and path == "/":
-            return self.send(200, (ROOT / "player" / "index.html").read_bytes(), "text/html", [("Content-Security-Policy", "frame-src 'self'")])  # a visual cannot navigate its frame to another site
+        if self.command == "GET" and not path.startswith("/api/"):
+            f = built(path) or (ROOT / "player" / "index.html" if path == "/" else None)  # the old player, until the new app replaces it
+            if not f:
+                return self.send(404, {"error": "not found"})
+            kind = {".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".txt": "text/plain", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".ico": "image/x-icon", ".json": "application/json"}.get(f.suffix, "application/octet-stream")
+            return self.send(200, f.read_bytes(), kind, [("Content-Security-Policy", "frame-src 'self'")] if f.suffix == ".html" else [])  # a visual cannot navigate its frame to another site
+        if path == "/api/atlas" and self.command == "GET":
+            return self.send(200, {"atlas": read_json(LIB / "atlas.json", None), "state": read_json(STATE / f"{ATLAS}.json", {})})
+        if path == "/api/atlas/state" and self.command == "PUT" and isinstance(body, dict):
+            return self.send(*save_state(ATLAS, body))
+        if path == "/api/papers" and self.command == "POST" and isinstance(body, dict):
+            return self.send(*add_and_compile(body.get("source")))
         if path == "/api/papers":
             out = []
             for d in sorted(p for p in LIB.iterdir() if p.is_dir() and ID.match(p.name)):
@@ -695,7 +753,7 @@ class App(BaseHTTPRequestHandler):
                 ids = {x["id"] for x in s["exercises"]} if s else set()
                 out.append({"id": d.name, "title": s["title"] if s else d.name, "short": s["short"] if s else "", "type": s.get("type", "") if s else "", "total": len(ids), "done": len(ids & st.get("done", {}).keys()), "minutes": round(sum(st.get("log", {}).values()) / 60), "error": err[0] if err else None, "compile": progress(d.name)})
             return self.send(200, out)
-        m = re.match(r"^/api/papers/([^/]+)(?:/(state|messages|rev|undo|pdf))?$", path)
+        m = re.match(r"^/api/papers/([^/]+)(?:/(state|messages|rev|undo|pdf|compile))?$", path)
         if not m:
             return self.send(404, {"error": "not found"})
         pid, what = m.groups()
@@ -713,14 +771,9 @@ class App(BaseHTTPRequestHandler):
         if key == ("GET", "pdf") and (paper_dir(pid) / "paper.pdf").exists():
             return self.send(200, (paper_dir(pid) / "paper.pdf").read_bytes(), "application/pdf")
         if key == ("PUT", "state") and isinstance(body, dict):
-            with lock:
-                old = read_json(STATE / f"{pid}.json", {})
-                if old.get("n", 0) != body.get("base", 0):  # a second tab is behind; do not let it overwrite
-                    return self.send(409, old)
-                body.pop("base", None)
-                body["n"] = old.get("n", 0) + 1
-                write_atomic(STATE / f"{pid}.json", json.dumps(body, indent=1))
-            return self.send(200, {"n": body["n"]})
+            return self.send(*save_state(pid, body))
+        if key == ("POST", "compile"):
+            return self.send(*start_compile(pid))
         if key == ("POST", "messages") and isinstance(body, dict) and str(body.get("text", "")).strip():
             kind = body.get("kind") if body.get("kind") in ("ask", "change", "visual") else "ask"
             return self.send(200, post(pid, "me", str(body["text"])[:8000], body.get("thread"), body.get("anchor"), kind))
@@ -761,8 +814,14 @@ def add(pid):
     pdf = d / "paper.pdf"
     if not pdf.exists():
         req = urllib.request.Request(f"https://arxiv.org/pdf/{pid}", headers={"User-Agent": "paper-gym (personal use)"})
-        data = urllib.request.urlopen(req, timeout=60).read()
+        try:
+            data = urllib.request.urlopen(req, timeout=60).read()
+        except OSError as e:
+            data = b""
+            print("arXiv:", e, file=sys.stderr)
         if not data.startswith(b"%PDF"):
+            with contextlib.suppress(OSError):
+                d.rmdir()  # only if it is empty
             sys.exit("arXiv did not return a PDF. Save it yourself as " + str(pdf))
         pdf.write_bytes(data)
     if not shutil.which("pdftotext"):
@@ -777,7 +836,7 @@ def backup(dest):
     out.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         for f in ROOT.rglob("*"):
-            if f.is_file() and f.suffix not in (".pdf", ".zip", ".tmp", ".pyc") and not {HIST, WORK, ROOT / ".venv"} & set(f.parents):
+            if f.is_file() and f.suffix not in (".pdf", ".zip", ".tmp", ".pyc") and not {HIST, WORK, WEB, ROOT / ".venv", ROOT / "web" / "node_modules", ROOT / "web" / ".next"} & set(f.parents):
                 z.write(f, f.relative_to(ROOT))
     if dest.startswith("gs://"):
         subprocess.run(["gcloud", "storage", "cp", str(out), dest.rstrip("/") + "/"], check=True)

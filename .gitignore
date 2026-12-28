@@ -13,3 +13,5 @@ __pycache__/
 .DS_Store
 .work/
 .venv/
+# The reading path and notes are personal
+library/atlas.json

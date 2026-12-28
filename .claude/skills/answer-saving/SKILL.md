@@ -1,6 +1,6 @@
 ---
 name: answer-saving
-description: "Checks that paper-gym never loses an answer, by running the real saving code of the player in every order of events within a bound. Use before and after any change to how player/index.html stores, merges, retries or clears answers, or to PUT state in gym.py, and when someone reports a lost or outdated answer."
+description: "Checks that paper-gym never loses an answer, by running the real saving code in every order of events within a bound. Use before and after any change to web/lib/answers.ts, or to PUT state in gym.py, and when someone reports a lost or outdated answer."
 ---
 
 # Answer saving
@@ -15,33 +15,34 @@ Yes, if it touches any of these:
 
 | File | Covered code |
 |---|---|
-| `player/index.html` | `touch`, `set`, `merge`, `adopt`, `norm`, `olds`, `stash`, `unstash`, `save`, `flush`, `earlier`, `put`, `load`, `route`, `home` |
-| `player/index.html` | the `pagehide` and `hashchange` listeners, the 2-second poll, the `again` click, the `w` and `k` inputs |
-| `gym.py` | the `("PUT", "state")` branch in `App.go` |
+| `web/lib/answers.ts` | all of it |
+| `gym.py` | `save_state` |
+
+Interface code must change answers only through the methods of `Session`. It must never write `session.state` itself.
 
 **Last confirmed in step with the code:** `31e8531f0152e529f0804dae9f89d62694f47882`
 
 See what changed since then:
 
-    git diff 31e8531f0152e529f0804dae9f89d62694f47882 -- player/index.html gym.py
+    git diff 31e8531f0152e529f0804dae9f89d62694f47882 -- web/lib/answers.ts gym.py
 
 If git does not know that commit, treat the check as out of step and follow "Update the check".
 
 ## Run it
 
-You need Node 18 or later. There is nothing to install. Run from the repository root.
+You need Node 22.13 or later. There is nothing to install. Run from the repository root.
 
-    node .claude/skills/answer-saving/check.mjs              # 40 seconds. Every change.
-    node .claude/skills/answer-saving/check.mjs --deep       # 3 minutes. Before you merge.
+    node .claude/skills/answer-saving/check.mjs              # 1 minute. Every change.
+    node .claude/skills/answer-saving/check.mjs --deep       # 3 minutes. Before you push.
     node .claude/skills/answer-saving/check.mjs --wide       # 20 minutes. After a change to `merge` or to the stamps.
-    node .claude/skills/answer-saving/check.mjs --mutants    # 1 minute. After a change to check.mjs.
-    python3 .claude/skills/answer-saving/server.py           # 1 second. After a change to PUT state in gym.py.
+    node .claude/skills/answer-saving/check.mjs --mutants    # 90 seconds. After a change to check.mjs.
+    python3 .claude/skills/answer-saving/server.py           # 1 second. After a change to `save_state` in gym.py.
 
-The times are from a machine with two cores. A pass prints `ok` for each scope and exits 0. `--wide` stops after 5 minutes per search and says how many steps it covered completely.
+The check uses half of the processors. The times are from a machine with 15. A pass prints `ok` for each scope and exits 0. `--wide` stops after 5 minutes per search and says how many steps it covered completely.
 
 ## What it does
 
-`check.mjs` loads the script from `player/index.html` as it is. Only the drawing functions are switched off. It gives the script a stand-in for the page, the clock, `localStorage` and `gym.py`. Then it tries every order of these events: open a tab, type, clear, start a save, the save arrives, the reply arrives, a connection fails, go to "All papers" and back, close a tab, a tab dies.
+`check.mjs` loads `web/lib/answers.ts` as it is, without its types. It gives the code a stand-in for the clock, `localStorage`, the network and `gym.py`. Then it tries every order of these events: open a tab, type, clear, start a save, the save arrives, the reply arrives, a connection fails, go to "All papers" and back, close a tab, a tab dies.
 
 After every order it lets the open tabs finish saving, opens the paper once more, and checks three rules:
 
@@ -56,10 +57,10 @@ You replace an answer when you type while it is on screen. You clear everything 
 A failure prints the shortest story that loses an answer, one event per line. First decide whether it is real:
 
 1. Do the steps in a browser with `python3 gym.py up --no-agent` and two tabs. Or write them as a test in `tests/test_player.py`, which has `open`, `stop`, `start` and `saved` for this.
-2. If the answer is lost there too, it is a **bug in the player or in gym.py**. Report the story. Fix the code only if you were asked to. Never relax a rule to get a pass.
+2. If the answer is lost there too, it is a **bug in answers.ts or in gym.py**. Report the story. Fix the code only if you were asked to. Never relax a rule to get a pass.
 3. If the browser keeps the answer, the **stand-in is wrong**. Compare `World` in `check.mjs` with the code that behaved differently, and correct `World`. If `save` in `World` is suspect, run `server.py`.
 
-`expected exactly one ... in the player; update check.mjs` means that the covered code changed, not that an answer was lost. Go to "Update the check".
+`expected exactly one ...; update check.mjs` means that the covered code changed, not that an answer was lost. Go to "Update the check".
 
 ## Update the check
 
