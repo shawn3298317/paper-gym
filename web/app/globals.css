@@ -1,26 +1,64 @@
 @import "tailwindcss";
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  color-scheme: light dark;
 }
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+/* Roles, not hues. `brand` is a fill that carries white text; `link` is the same blue as text. */
+@theme {
+  --color-*: initial;
+  --color-white: #fff;
+  --color-page: light-dark(#ffffff, #101218);
+  --color-ink: light-dark(#14161c, #eceef4);
+  --color-soft: light-dark(#565c69, #a6adbd);
+  --color-line: light-dark(#dcdee4, #2c303c);
+  --color-edge: light-dark(#c3c7d1, #474d5d);
+  --color-field: light-dark(#858b98, #7b8294);
+  --color-panel: light-dark(#f2f3f6, #1a1d26);
+  --color-panel-deep: light-dark(#e9ebf0, #252936);
+  --color-brand: light-dark(#2438c9, #3246d8);
+  --color-brand-deep: light-dark(#16248a, #1f2f9f);
+  --color-brand-soft: #dfe4ff;
+  --color-link: light-dark(#2438c9, #a3afff);
+  --color-tint: light-dark(#eceeff, #1f2548);
+  --color-live: #f2b705;
+  --color-good: light-dark(#0b6b61, #6fd6c7);
+  --color-good-tint: light-dark(#e3f3f0, #12312e);
+  --color-bad: light-dark(#a03c0a, #ffab7d);
+  --color-bad-tint: light-dark(#fdeee4, #3a2115);
+  --color-guess: light-dark(#e8590c, #ff8a45);
+  --color-mark: light-dark(#ffe58a, #5c4a05);
+  --font-sans: var(--font-geist-sans), system-ui, sans-serif;
+  --font-mono: ui-monospace, Menlo, monospace;
+  --font-paper: "Source Serif 4 Variable", Georgia, serif;
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background: var(--color-page);
+  color: var(--color-ink);
+  overflow-wrap: anywhere;
+}
+
+:focus-visible {
+  outline: 3px solid var(--color-live);
+  outline-offset: 3px;
+}
+
+button:not(:disabled),
+summary {
+  cursor: pointer;
+}
+
+@keyframes arrive {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+@utility arrive {
+  animation: arrive 0.22s ease-out;
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+  }
 }

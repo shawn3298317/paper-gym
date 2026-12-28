@@ -1,4 +1,4 @@
-"""Drives the player in a real browser. Skipped when Playwright is missing. Run: uv run tests/test_player.py"""
+"""Drives the built app in a real browser. Skipped when Playwright is missing. Run: uv run tests/test_app.py"""
 import contextlib, fcntl, json, os, pathlib, shutil, socket, subprocess, sys, tempfile, threading, time, unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 try:
@@ -8,6 +8,19 @@ except ImportError:
 SRC = pathlib.Path(__file__).resolve().parent.parent
 A = "2607.07508"
 SAMPLE = SRC / "tests" / "library"  # frozen, so your own papers can change freely
+sys.path.insert(0, str(SRC))
+import gym  # noqa: E402
+
+ATLAS = {  # the smallest atlas with every part of the path
+    "PAPERS": [{"id": i, "title": t, "arxiv": x, "date": "2026", "authors": "A", "track": k, "note": "Note on " + t} for i, t, x, k in (("one", "One: a paper", A, "Loss"), ("two", "Two", "2401.00002", "Loss"), ("three", "Three", "2401.00003", "Systems"), ("four", "Four", "2401.00004", "Systems"), ("five", "Five", "2401.00005", "Systems"))],
+    "RANK": ["one", "two", "three", "four", "five"], "L1_PLAN": [{"id": "one", "role": "Role", "why": "Why", "paces": [], "unlock": "Ready?"}], "L2_CORE": [["one", "x"], ["two", "Look"]],
+    "L2_VERTICALS": {"Games": {"note": "G", "ids": [["three", "Look"]]}, "Money": {"note": "M", "ids": [["four", "Look"]]}}, "L3_STOPS": [[0, 5, "The rest", "All"]],
+    "DRILLS": [{"id": "d1", "tag": "Loss", "t": "Scene one", "s": "Story", "o": [{"t": "Bad", "q": 0, "w": "no"}, {"t": "Good", "q": 2, "w": "yes"}], "p": "Why?", "a": "Because", "c": [["Point one", ["two"]], ["Point two", ["five"]]]}, {"id": "d2", "tag": "Loss", "t": "Scene two", "s": "Story", "o": [{"t": "Bad", "q": 0, "w": "no"}], "p": "Why?", "a": "Because", "c": [["Point", ["one"]]]}],
+    "REGIMES": [{"key": "a", "label": "A", "def": "D", "flags": "f", "why": "w"}], "ALGOS": [], "PARETO_NODES": [{"name": "CISPO", "x": .5, "y": .5, "info": "i"}], "CONFLICT": "", "MODEL_FIXES": [], "DIAGRAMS": [], "FIELDS": [], "PILLARS": [], "MATRIX_DETAILS": {}, "STAGES": [], "DEFAULTS": [], "RULES": [], "FIXES": [], "AUDIT_LIMITS": ""}
+
+
+def setUpModule():
+    gym.build_app()
 
 
 def free_port():
@@ -16,18 +29,20 @@ def free_port():
 
 
 @unittest.skipUnless(sync_playwright, "needs `uv sync` and `uv run playwright install chromium`")
-class Player(unittest.TestCase):
+class App(unittest.TestCase):
     isolated = True
 
     def setUp(self):
         self.root = pathlib.Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.root)
-        for frm in (SRC / "gym.py", SRC / "player", SAMPLE):
-            (shutil.copytree if frm.is_dir() else shutil.copy)(frm, self.root / frm.name)
+        for frm, to in ((SAMPLE, "library"), (SRC / "web" / "out", "web/out")):
+            shutil.copytree(frm, self.root / to)
+        shutil.copy(SRC / "gym.py", self.root)
         self.port, self.srv = free_port(), None
         self.start(); self.addCleanup(self.stop)
         pw = sync_playwright().start(); self.addCleanup(pw.stop)
-        self.browser = pw.chromium.launch(args=["--site-per-process"] if self.isolated else [])  # desktop Chrome isolates sites by default
+        self.channel = {} if pathlib.Path(pw.chromium.executable_path).exists() else {"channel": "chrome"}
+        self.browser = pw.chromium.launch(args=["--site-per-process"] if self.isolated else [], **self.channel)  # desktop Chrome isolates sites by default
         self.addCleanup(self.browser.close)
         self.context = self.browser.new_context()
 
@@ -45,10 +60,16 @@ class Player(unittest.TestCase):
 
     def open(self, at=None):
         p = self.context.new_page(); p.set_default_timeout(4000)
-        p.goto(f"http://localhost:{self.port}/#{A}"); p.wait_for_selector("#nav button")
+        p.goto(f"http://localhost:{self.port}/paper/?id={A}"); p.wait_for_selector("#nav button")
         if at:
-            p.click(f"[data-go={at}]")
+            self.go(p, at)
         return p
+
+    def go(self, p, at):
+        on_path = f"#nav [data-go='{at}']"
+        if not p.locator(on_path).count():
+            p.click("[data-contents]")
+        p.click(on_path if p.locator(on_path).count() else f"[data-go='{at}']")
 
     def saved(self, key="a"):
         f = self.root / "state" / f"{A}.json"
@@ -83,7 +104,7 @@ class Player(unittest.TestCase):
     def test_uncompiled_paper_follows_its_compile_and_opens(self):
         f = self.root / "library" / A / "studio.json"; ready = f.read_text(); f.unlink()
         p = self.context.new_page(); p.set_default_timeout(5000)
-        p.goto(f"http://localhost:{self.port}/#{A}"); p.wait_for_selector("text=Run uv run gym.py compile")
+        p.goto(f"http://localhost:{self.port}/paper/?id={A}"); p.wait_for_selector("text=This paper has no exercises yet")
         with self.compiling() as stage:
             stage("compiling", ago=130); p.wait_for_selector("text=Claude is compiling this paper, 2 min so far")
             stage("reviewing"); p.wait_for_selector("text=Claude is reviewing its own draft")
@@ -92,7 +113,7 @@ class Player(unittest.TestCase):
             stage("failed", "<b>why</b>")
         p.wait_for_selector("text=The last compile failed: <b>why</b>")
         f.write_text(ready); p.wait_for_selector("#nav button")
-        p.click("[data-go=stall]"); p.click("[data-i='0']")
+        self.go(p, "stall"); p.click("[data-i='0']")
         self.assertTrue(self.until(lambda: "stall" in self.saved()))
 
     def test_library_follows_a_compile_and_keeps_the_focus(self):
@@ -119,7 +140,7 @@ class Player(unittest.TestCase):
         return self.saved().get("judge", {}).get("v", {}).get("r0")
 
     def test_clearing_in_one_tab_does_not_delete_a_newer_answer(self):
-        a = self.open("judge"); self.type_reason(a, "first"); a.click("[data-go=judge]"); self.until(lambda: False, 1)
+        a = self.open("judge"); self.type_reason(a, "first"); self.go(a, "judge"); self.until(lambda: False, 1)
         b = self.open("judge"); self.type_reason(b, "second")
         a.click("[data-again]")
         self.until(lambda: False, 3)
@@ -131,7 +152,7 @@ class Player(unittest.TestCase):
     def test_leftover_copy_of_a_closed_tab_never_beats_a_newer_answer(self):
         for text in (None, "draft"):  # tab A clears, or types a draft, and closes before its save is confirmed
             with self.subTest(text):
-                a = self.open("judge"); self.type_reason(a, "first"); a.click("[data-go=judge]"); self.until(lambda: False, 1)
+                a = self.open("judge"); self.type_reason(a, "first"); self.go(a, "judge"); self.until(lambda: False, 1)
                 b = self.open("judge")
                 a.click("[data-again]") if text is None else a.fill("#r0", text); a.goto("about:blank"); a.close()
                 self.until(lambda: self.reason() == text)
@@ -153,13 +174,13 @@ class Player(unittest.TestCase):
         self.assertEqual(self.reopened(), "one two")
 
     def test_seeing_another_tabs_answer_first_is_not_a_conflict(self):
-        a = self.open("judge"); self.type_reason(a, "first"); b = self.open("judge"); self.type_reason(b, "second"); a.click("[data-go=credit]")
+        a = self.open("judge"); self.type_reason(a, "first"); b = self.open("judge"); self.type_reason(b, "second"); self.go(a, "credit")
         self.until(lambda: False, 1.5); self.assertEqual(self.reason(), "second"); self.assertNotIn("old", self.saved()["judge"])
 
     def test_half_an_emoji_does_not_stop_saving(self):
         self.visual("function mount(el, gym) { gym.save('nice \\ud83d') }")
         p = self.open("test"); self.assertTrue(self.until(lambda: "test" in self.saved()))
-        p.click("[data-go=judge]"); self.type_reason(p, "中文")
+        self.go(p, "judge"); self.type_reason(p, "中文")
 
     def test_renamed_visual_can_be_answered_again(self):
         self.visual("function mount(el, gym) { gym.answer(1) }"); p = self.open("test"); self.assertTrue(self.until(lambda: "test" in self.saved())); p.close()
@@ -173,7 +194,7 @@ class Player(unittest.TestCase):
         (self.root / "state").mkdir(exist_ok=True); other = self.root / "state" / "other.json"
         other.write_text(json.dumps({"check": {"theme": "other's text"}}))
         p = self.open("judge"); self.stop(); p.fill("#r0", "for SAO"); p.wait_for_selector("text=Not saved yet")
-        p.evaluate("location.hash = 'other'"); p.wait_for_timeout(500); self.start(); p.wait_for_timeout(5000)
+        p.evaluate("history.pushState(null, '', '/paper/?id=other')"); p.wait_for_timeout(500); self.start(); p.wait_for_timeout(5000)
         self.assertEqual(json.loads(other.read_text()), {"check": {"theme": "other's text"}})
         p.close(); p = self.open("judge"); self.assertEqual(p.input_value("#r0"), "for SAO")
 
@@ -181,7 +202,7 @@ class Player(unittest.TestCase):
         (self.root / "state").mkdir(exist_ok=True)
         (self.root / "state" / f"{A}.json").write_text(json.dumps({"n": 1, "a": {"judge": {"sig": "5b0e4c321f", "v": {"r0": "old"}}}}))
         a, b = self.open("credit"), self.open("judge")
-        b.click("[data-again]"); self.type_reason(b, "new"); a.click("[data-go=band]"); self.until(lambda: False, 2)
+        b.click("[data-again]"); self.type_reason(b, "new"); self.go(a, "band"); self.until(lambda: False, 2)
         self.assertEqual(self.reason(), "new"); self.assertNotIn("old", self.saved()["judge"])
 
     def test_answer_given_while_the_server_is_down_is_saved_later(self):
@@ -189,7 +210,7 @@ class Player(unittest.TestCase):
         p.fill("#r0", "kept"); p.wait_for_selector("text=Not saved yet")
         self.start()
         self.assertTrue(self.until(lambda: self.saved().get("judge", {}).get("v") == {"r0": "kept"}))
-        p.wait_for_selector("text=min in")
+        p.wait_for_selector("text=min left"); self.assertEqual(p.locator("text=Not saved yet").count(), 0)
 
     def test_answer_survives_leaving_while_the_server_is_down(self):
         for leave in (lambda p: p.click("[data-home]"), lambda p: p.close()):
@@ -221,7 +242,7 @@ class Player(unittest.TestCase):
         (self.root / "state" / f"{A}.json").write_text(json.dumps({"n": 1, "a": {"judge": {"sig": "5b0e4c321f", "v": {"r0": "mine"}}}}))
         self.edit(lambda x, s: x["judge"].update(parked=True))
         p = self.open("judge")
-        self.assertEqual(p.input_value("#r0"), "mine"); self.assertNotIn("judge", p.locator("#nav .o").evaluate_all("l => l.map(b => b.dataset.go)"))
+        self.assertEqual(p.input_value("#r0"), "mine"); self.assertEqual(p.locator("#nav [data-go=judge]").count(), 1)
 
     def test_chatty_visual_does_not_hold_up_saving(self):
         self.visual("function mount(el, gym) { setInterval(() => gym.save(Math.random()), 50) }")
@@ -252,7 +273,72 @@ class Player(unittest.TestCase):
         self.visual("function mount(el, gym) { el.textContent = 'x'; setTimeout(() => { for (;;); }, 300) }")
         p = self.open("test"); p.wait_for_selector("text=This visual stopped working", timeout=15000)
         self.assertEqual(p.locator("iframe").count(), 0)
-        p.click("[data-go=credit]"); self.assertIn("Pass credit", p.inner_text("h1"))
+        self.go(p, "credit"); self.assertIn("Pass credit", p.inner_text("h1"))
+
+    def test_visual_froze_the_page_message_can_be_overruled(self):
+        self.visual("function mount(el, gym) { el.textContent = 'x'; gym.answer(1) }")
+        p = self.open("test"); self.assertTrue(self.until(lambda: "test" in self.saved()))
+        p.evaluate("""() => { const set = Storage.prototype.setItem, key = Object.keys(localStorage).find(k => k.startsWith('gym-visual:'));
+            addEventListener('pagehide', () => set.call(localStorage, key, String(Date.now() - 60000))) }""")
+        p.reload(); p.wait_for_selector("text=This visual froze the page last time")
+        self.assertEqual(p.locator("iframe").count(), 0)
+        p.click("text=Show it anyway"); p.wait_for_selector("iframe")
+
+    def test_every_exercise_on_the_path_can_be_opened_and_started(self):
+        p = self.open(); errors = []; p.on("pageerror", lambda e: errors.append(str(e)))
+        for x in json.loads((self.root / "library" / A / "studio.json").read_text())["exercises"]:
+            with self.subTest(x["id"]):
+                self.go(p, x["id"]); self.assertEqual(p.inner_text("h1"), x["title"])
+                self.assertEqual(p.locator("text=could not be shown").count(), 0)
+        self.assertEqual(errors, [])
+
+    def test_parts_go_into_places_and_come_out_again(self):
+        x = next(x for x in json.loads((self.root / "library" / A / "studio.json").read_text())["exercises"] if x["type"] == "map")
+        p = self.open(x["id"]); first, second, *rest = x["blanks"]
+        for part, place in ((first, second), (second, first), *((i, i) for i in rest)):
+            p.click(f"[data-part='{part}']"); p.click(f"[data-slot='{place}']")
+        p.wait_for_selector("text=The orange ones are misplaced")
+        for i in (first, second):
+            p.click(f"[data-slot='{i}']")
+        for i in (first, second):
+            p.click(f"[data-part='{i}']"); p.click(f"[data-slot='{i}']")
+        p.wait_for_selector("text=That is the whole machine"); p.wait_for_selector("#foot >> text=Next:")
+        self.assertTrue(self.until(lambda: self.saved("done").get(x["id"]) == 1))
+
+    def atlas(self):
+        (self.root / "library" / "atlas.json").write_text(json.dumps(ATLAS))
+        p = self.context.new_page(); p.set_default_timeout(4000); p.goto(f"http://localhost:{self.port}/"); return p
+
+    def progress(self):
+        f = self.root / "state" / "@atlas.json"
+        return json.loads(f.read_text()) if f.exists() else {}
+
+    def test_missed_points_move_their_papers_up_the_path(self):
+        p = self.atlas(); p.wait_for_selector("text=The core"); self.assertEqual(p.locator("text=Moved up").count(), 0)
+        p.click("text=Defend"); p.click("[data-pick='1']"); p.fill("#defense", "my words"); p.click("[data-compare]")
+        p.check("text=Point one"); p.wait_for_selector("text=Moved up your path: Five.")
+        self.assertTrue(self.until(lambda: self.progress().get("a", {}).get("drill/d1", {}).get("v") == {"pick": 1, "text": "my words", "shown": 1, "hit": {"0": True}}))
+        p.click("nav >> text=Path"); part = p.locator("section", has=p.locator("h3", has_text="Moved up")); part.wait_for()
+        self.assertEqual(part.locator("h4").all_inner_texts(), ["Five"])
+        part.locator("text=Mark as read").click(); part.wait_for(state="detached"); p.wait_for_selector("text=1 of 5 papers read")
+
+    def test_finished_paper_counts_as_read_everywhere(self):
+        (self.root / "state").mkdir(exist_ok=True); xs = json.loads((self.root / "library" / A / "studio.json").read_text())["exercises"]
+        (self.root / "state" / f"{A}.json").write_text(json.dumps({"n": 1, "done": {x["id"]: 1 for x in xs}}))
+        p = self.atlas(); p.wait_for_selector("text=1 of 5 papers read"); p.click("text=Atlas"); p.wait_for_selector("text=1 of 5 papers read")
+        p.click("text=All papers"); p.wait_for_selector("text=Exercises finished")
+
+    def test_old_atlas_progress_is_added_and_never_replaces(self):
+        p = self.atlas(); p.click("text=Defend"); p.click("[data-pick='1']"); p.click("text=Atlas"); p.click("text=Corrections")
+        p.fill("#code", "nonsense"); p.click("[data-import]"); p.wait_for_selector("text=This is not a progress code")
+        p.fill("#code", json.dumps({"done": ["two", "gone"], "dr": {"d1": {"pick": 0}, "d2": {"pick": 0, "text": "t", "shown": True, "hit": {"0": True}}}}))
+        p.click("[data-import]"); p.wait_for_selector("text=Added 1 papers and 1 scenarios")
+        self.assertTrue(self.until(lambda: self.progress().get("done", {}).get("two") == 1))
+        self.assertEqual(self.progress()["a"]["drill/d1"]["v"], {"pick": 1}); self.assertEqual(self.progress()["a"]["drill/d2"]["v"]["text"], "t")
+
+    def test_chosen_field_is_kept(self):
+        p = self.atlas(); p.click("text=Money"); p.wait_for_selector("h4 >> text=Four"); self.assertTrue(self.until(lambda: "field" in self.progress().get("a", {})))
+        p.reload(); p.wait_for_selector("[aria-pressed=true] >> text=Money")
 
     def test_unverified_paper_says_so(self):
         p = self.open("stall"); p.click("text=Not checked against the paper")
@@ -260,29 +346,29 @@ class Player(unittest.TestCase):
 
     def test_blindspots_list_what_was_missed(self):
         p = self.open("credit"); p.fill("#num", "9"); p.click("[data-num]"); p.fill("#num", "0.47"); p.click("[data-num]")
-        p.click('[data-go="@end"]'); self.assertIn("Pass credit", p.inner_text("#main"))
-        p.click("[data-go=credit]"); p.click("[data-again]"); p.fill("#num", "0.47"); p.click("[data-num]"); p.click("[data-shown]")
-        p.click('[data-go="@end"]'); self.assertNotIn("Pass credit", p.inner_text("#main"))
+        self.go(p, "@end"); self.assertIn("Pass credit", p.inner_text("#main"))
+        self.go(p, "credit"); p.click("[data-again]"); p.fill("#num", "0.47"); p.click("[data-num]"); p.wait_for_selector("text=Right"); self.assertEqual(p.locator("[data-shown]").count(), 0)
+        self.go(p, "@end"); self.assertNotIn("Pass credit", p.inner_text("#main"))
 
 
 @unittest.skipUnless(sync_playwright, "needs Playwright")
-class SharedProcess(Player):
+class SharedProcess(App):
     """A browser without site isolation: a looping visual takes the page with it."""
     isolated = False
 
     def test_page_opens_again_after_a_visual_froze_it(self):
         self.visual("function mount(el, gym) { el.textContent = 'x'; setTimeout(() => { for (;;); }, 800) }")
         profile = self.root / "profile"; pw = self.browser.browser_type
-        c = pw.launch_persistent_context(str(profile)); p = c.new_page(); p.set_default_timeout(4000)
-        p.goto(f"http://localhost:{self.port}/#{A}"); p.click("[data-go=test]"); p.wait_for_timeout(500)
+        c = pw.launch_persistent_context(str(profile), args=["--disable-site-isolation-trials", "--disable-features=IsolateSandboxedIframes,IsolateOrigins,site-per-process"], **self.channel); p = c.new_page(); p.set_default_timeout(4000)
+        p.goto(f"http://localhost:{self.port}/paper/?id={A}"); self.go(p, "test"); p.wait_for_timeout(500)
         time.sleep(4)
         q = c.new_page(); q.set_default_timeout(8000)
-        q.goto(f"http://localhost:{self.port}/#{A}"); q.wait_for_selector("text=froze the page last time")
-        q.click("[data-go=credit]"); self.assertIn("Pass credit", q.inner_text("h1"))
+        q.goto(f"http://localhost:{self.port}/paper/?id={A}"); q.wait_for_selector("text=froze the page last time")
+        self.go(q, "credit"); self.assertIn("Pass credit", q.inner_text("h1"))
         os.system(f"pkill -9 -f {profile}")
 
 
-for name in [n for n in dir(Player) if n.startswith("test_")]:
+for name in [n for n in dir(App) if n.startswith("test_")]:
     setattr(SharedProcess, name, None)
 
 if __name__ == "__main__":

@@ -1,12 +1,11 @@
 {
-  "name": "web",
+  "name": "paper-gym",
   "version": "0.1.0",
   "private": true,
   "scripts": {
     "dev": "next dev",
     "build": "next build",
-    "start": "next start",
-    "lint": "eslint"
+    "check": "tsc --noEmit && eslint"
   },
   "dependencies": {
     "@fontsource-variable/source-serif-4": "^6.0.1",

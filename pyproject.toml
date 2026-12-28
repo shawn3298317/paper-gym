@@ -8,7 +8,7 @@ dependencies = []  # the app itself uses only the standard library
 [dependency-groups]
 dev = [
     "numpy",       # "Write it" exercises
-    "playwright",  # tests/test_player.py
+    "playwright",  # tests/test_app.py
 ]
 
 [tool.uv]

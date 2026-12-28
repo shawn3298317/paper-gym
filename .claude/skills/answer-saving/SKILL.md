@@ -56,7 +56,7 @@ You replace an answer when you type while it is on screen. You clear everything 
 
 A failure prints the shortest story that loses an answer, one event per line. First decide whether it is real:
 
-1. Do the steps in a browser with `python3 gym.py up --no-agent` and two tabs. Or write them as a test in `tests/test_player.py`, which has `open`, `stop`, `start` and `saved` for this.
+1. Do the steps in a browser with `python3 gym.py up --no-agent` and two tabs. Or write them as a test in `tests/test_app.py`, which has `open`, `stop`, `start` and `saved` for this.
 2. If the answer is lost there too, it is a **bug in answers.ts or in gym.py**. Report the story. Fix the code only if you were asked to. Never relax a rule to get a pass.
 3. If the browser keeps the answer, the **stand-in is wrong**. Compare `World` in `check.mjs` with the code that behaved differently, and correct `World`. If `save` in `World` is suspect, run `server.py`.
 
@@ -74,8 +74,8 @@ A failure prints the shortest story that loses an answer, one event per line. Fi
 ## What a pass does not cover
 
 - More tabs, answers, clears or failures than the scope line says. `--wide` is not complete. On 2026-12-26 it covered every order of up to 10 steps for exercise answers.
-- An answer that comes back. If `gym.py` saves but its reply is lost, text that you corrected or cleared right after can return. Nothing is lost, so no rule catches it. A new rule would need the player to know that its last save may have arrived.
+- An answer that comes back. If `gym.py` saves but its reply is lost, text that you corrected or cleared right after can return. Nothing is lost, so no rule catches it. A new rule would need the app to know that its last save may have arrived.
 - Two writes in the same millisecond, or a computer clock that jumps backwards. Both can make an older answer count as the newest.
-- More than one exercise at a time, parked exercises, minutes spent, and a question that changes while you answer it. `tests/test_player.py` has cases for some of these.
+- More than one exercise at a time, parked exercises, minutes spent, and a question that changes while you answer it. `tests/test_app.py` has cases for some of these.
 - A full or disabled `localStorage`, a hand edit of `state/`, two `gym.py` processes, or a power cut while `gym.py` writes its file.
 - A save that reaches `gym.py` after its tab was closed. The check assumes that it arrived before the close or never.

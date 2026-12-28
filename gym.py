@@ -56,7 +56,7 @@ KIND = {
     NUM: lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and -1e15 < v < 1e15,
     WHOLE: lambda v: isinstance(v, int) and not isinstance(v, bool),
     FLAG: lambda v: isinstance(v, bool),
-    KEY: lambda v: isinstance(v, str) and v not in ("", "constructor"),  # the player looks things up by id, and every JavaScript object has a constructor
+    KEY: lambda v: isinstance(v, str) and v not in ("", "constructor"),  # the app looks things up by id, and every JavaScript object has a constructor
 }
 # A field is a kind, [kind] for a list, or a nested table. "?" marks an optional field.
 COMMON = {"id": KEY, "title": TEXT, "minutes": NUM, "intro?": TEXT, "next?": TEXT, "visual?": TEXT, "parked?": FLAG, "evidence?": [{"where": TEXT, "quote?": TEXT}], "derived?": [{"value": NUM, "from": TEXT}]}
@@ -117,7 +117,7 @@ def flat(s):
     return re.sub(r"\W+", "", s).lower()
 
 
-# broken: the player cannot show it. unproven: it can be shown, but the paper does not back it up.
+# broken: the app cannot show it. unproven: it can be shown, but the paper does not back it up.
 Report = collections.namedtuple("Report", "broken unproven notes")
 
 
@@ -689,6 +689,8 @@ def add_and_compile(source):
     m = re.search(r"(?<!\d)\d{4}\.\d{4,5}(?!\d)", str(source or ""))
     if not m:
         return 400, {"error": "Paste an arXiv link or an id such as 2503.14476."}
+    if (paper_dir(m[0]) / "studio.json").exists():
+        return 200, {"id": m[0]}
     if not (paper_dir(m[0]) / "text.md").exists():
         try:
             add(m[0])
@@ -716,21 +718,22 @@ class App(BaseHTTPRequestHandler):
         for k, v in (("Content-Type", kind + "; charset=utf-8"), ("Content-Length", len(b)), ("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff"), *extra):
             self.send_header(k, str(v))
         self.end_headers()
-        self.wfile.write(b)
+        if self.command != "HEAD":
+            self.wfile.write(b)
 
     def go(self):
         port = self.server.server_address[1]
         if self.headers.get("Host") not in (f"127.0.0.1:{port}", f"localhost:{port}"):
             return self.send(403, {"error": "local only"})
-        if self.command != "GET" and self.headers.get("X-Gym") != "1":  # other sites cannot send this header
+        if self.command not in ("GET", "HEAD") and self.headers.get("X-Gym") != "1":  # other sites cannot send this header
             return self.send(403, {"error": "missing header"})
         n = int(self.headers.get("Content-Length") or 0)
         if n > 2_000_000:
             return self.send(413, {"error": "too large"})
         body = json.loads(self.rfile.read(n)) if n else None
         path = self.path.split("?")[0]
-        if self.command == "GET" and not path.startswith("/api/"):
-            f = built(path) or (ROOT / "player" / "index.html" if path == "/" else None)  # the old player, until the new app replaces it
+        if self.command in ("GET", "HEAD") and not path.startswith("/api/"):
+            f = built(path)
             if not f:
                 return self.send(404, {"error": "not found"})
             kind = {".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".txt": "text/plain", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".ico": "image/x-icon", ".json": "application/json"}.get(f.suffix, "application/octet-stream")
@@ -751,7 +754,10 @@ class App(BaseHTTPRequestHandler):
                 except Exception as e:  # one broken paper must not hide the others
                     err = [repr(e)]
                 ids = {x["id"] for x in s["exercises"]} if s else set()
-                out.append({"id": d.name, "title": s["title"] if s else d.name, "short": s["short"] if s else "", "type": s.get("type", "") if s else "", "total": len(ids), "done": len(ids & st.get("done", {}).keys()), "minutes": round(sum(st.get("log", {}).values()) / 60), "error": err[0] if err else None, "compile": progress(d.name)})
+                park, answered = st.get("park", {}), st.get("a", {})
+                on_path = [x for x in s["exercises"] if not park.get(x["id"], x.get("parked") and x["id"] not in answered)] if s else []
+                steps = [{"id": x["id"], "title": x["title"], "minutes": x["minutes"], "intro": x.get("intro", ""), "done": x["id"] in st.get("done", {})} for x in on_path]
+                out.append({"steps": steps, "id": d.name, "title": s["title"] if s else d.name, "short": s["short"] if s else "", "type": s.get("type", "") if s else "", "total": len(ids), "done": len(ids & st.get("done", {}).keys()), "minutes": round(sum(st.get("log", {}).values()) / 60), "error": err[0] if err else None, "compile": progress(d.name)})
             return self.send(200, out)
         m = re.match(r"^/api/papers/([^/]+)(?:/(state|messages|rev|undo|pdf|compile))?$", path)
         if not m:
@@ -788,12 +794,38 @@ class App(BaseHTTPRequestHandler):
             pass
         except Exception as e:
             self.send(400, {"error": str(e)})
-    do_GET = do_PUT = do_POST = do
+    do_GET = do_PUT = do_POST = do_HEAD = do
+
+
+def build_app():
+    """Build web/ into web/out when a source file is newer. A failed build keeps the last good one."""
+    src = WEB.parent
+    if not (src / "package.json").exists():
+        return
+    skip = {src / d for d in ("node_modules", ".next", "out")}
+    files = [f for d in src.iterdir() if d not in skip for f in (d.rglob("*") if d.is_dir() else [d]) if f.is_file() and f.name != "next-env.d.ts" and f.suffix != ".tsbuildinfo"]
+    done = WEB / "index.html"
+    if done.exists() and max(f.stat().st_mtime for f in files) <= done.stat().st_mtime:
+        return
+    npm = shutil.which("npm")
+    try:
+        if not npm:
+            raise OSError("npm is missing. On a Mac: brew install node")
+        print("Building the app, a few seconds", flush=True)
+        locked = src / "node_modules" / ".package-lock.json"
+        if not locked.exists() or locked.stat().st_mtime < (src / "package-lock.json").stat().st_mtime:
+            subprocess.run([npm, "ci", "--no-fund", "--no-audit"], cwd=src, check=True)
+        subprocess.run([npm, "run", "build", "--silent"], cwd=src, check=True, stdout=subprocess.DEVNULL)
+    except (OSError, subprocess.CalledProcessError) as e:
+        if not done.exists():
+            sys.exit(f"The app could not be built: {e}")
+        print("The app could not be built, so you get the last version:", e, file=sys.stderr)
 
 
 def up(with_agent=True):
     for d in (LIB, STATE, THREADS, HIST, WORK):
         d.mkdir(exist_ok=True)
+    build_app()
     settle_all()
     for d in WORK.iterdir():  # left by a run that was killed; a live `compile` is never a day old
         if d != STATUS and not d.name.startswith("failed-") and time.time() - d.stat().st_mtime > 86400:

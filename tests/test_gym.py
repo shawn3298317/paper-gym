@@ -4,7 +4,7 @@ SRC = pathlib.Path(__file__).resolve().parent.parent
 SAMPLE = SRC / "tests" / "library"  # frozen, so your own papers can change freely
 TMP = pathlib.Path(tempfile.mkdtemp())
 ROOT = TMP / "gym"
-shutil.copytree(SRC, ROOT, ignore=shutil.ignore_patterns(".venv", "history", "threads", "state", ".work", "*.pdf", ".git", "__pycache__"))
+shutil.copytree(SRC, ROOT, ignore=shutil.ignore_patterns(".venv", "history", "threads", "state", ".work", "*.pdf", ".git", "__pycache__", "node_modules", ".next"))
 fake = ROOT / "tests" / "fake_claude.py"
 fake.chmod(0o755)
 os.environ.update(GYM_ROOT=str(ROOT), GYM_CLAUDE=str(fake), GYM_PORT="0", ANTHROPIC_API_KEY="must-not-leak")
@@ -98,7 +98,7 @@ class T(unittest.TestCase):
         self.assertEqual(e["from"], "error"); self.assertIn("hologram", e["text"])
 
     def test_agent_cannot_change_anything_but_its_paper(self):
-        was = {d: tree(ROOT / d) for d in ("player", "library/other", "state")}
+        was = {d: tree(ROOT / d) for d in ("web", "library/other", "state")}
         source = gym.LIB / A / "text.md"; source.write_text("the paper")
         ask("ESCAPE")
         self.assertEqual({d: tree(ROOT / d) for d in was}, was)
@@ -117,7 +117,7 @@ class T(unittest.TestCase):
             gym.subprocess.run = real
         self.assertIn("--safe-mode", seen["cmd"]); self.assertNotIn("Bash", seen["cmd"][seen["cmd"].index("--tools") + 1]); self.assertIn((SRC / "agent" / "rules.md").read_text(), seen["cmd"]); self.assertFalse(seen["claude_md"])
         denied = json.loads(seen["settings"])["permissions"]["deny"]
-        for path in ("player/**", "tests/**", "state/**", "threads/**", "history/**", "gym.py", "CONTRACT.md", ".claude/**"):
+        for path in ("web/**", "library/atlas.json", "tests/**", "state/**", "threads/**", "history/**", "gym.py", "CONTRACT.md", ".claude/**"):
             self.assertIn(f"Edit(/{path})", denied)
 
     def test_agent_does_not_run_without_its_settings(self):
@@ -558,6 +558,16 @@ class T(unittest.TestCase):
         for i in ("../x", "a/b", "", ".."):
             self.assertRaises(ValueError, gym.paper_dir, i)
 
+    def test_library_lists_the_exercises_on_your_path(self):
+        xs = gym.read_json(gym.LIB / A / "studio.json")["exercises"]; later = next(x for x in xs if x.get("parked"))
+        first, second = [x for x in xs if not x.get("parked")][:2]
+        gym.STATE.mkdir(exist_ok=True)
+        (gym.STATE / f"{A}.json").write_text(json.dumps({"n": 1, "done": {first["id"]: 1}, "park": {second["id"]: 1}}))
+        with server() as call:
+            steps = next(p for p in call("GET", "/api/papers")[1] if p["id"] == A)["steps"]
+        self.assertEqual(steps[0], {"id": first["id"], "title": first["title"], "minutes": first["minutes"], "intro": first.get("intro", ""), "done": True})
+        self.assertNotIn(second["id"], [s["id"] for s in steps]); self.assertNotIn(later["id"], [s["id"] for s in steps])
+
     def test_atlas_progress_is_saved_like_answers(self):
         with server() as call:
             self.assertEqual(call("GET", "/api/atlas"), (200, {"atlas": None, "state": {}}))
@@ -588,6 +598,8 @@ class T(unittest.TestCase):
             with server() as call:
                 self.assertEqual(call("POST", "/api/papers", {"source": "https://arxiv.org/pdf/2503.14476v2"}), (200, {"id": "2503.14476"}))
                 self.assertEqual(ran, [["compile", "2503.14476"]])
+                self.assertEqual(call("POST", "/api/papers", {"source": A}), (200, {"id": A}))
+                self.assertEqual(len(ran), 1, "a compiled paper is not compiled again")
                 for bad in ("hello", "", "../../etc", None):
                     self.assertEqual(call("POST", "/api/papers", {"source": bad})[0], 400)
 
@@ -625,6 +637,8 @@ class T(unittest.TestCase):
             self.assertEqual(get("/"), (200, "text/html; charset=utf-8", b"home"))
             self.assertEqual(get("/paper/?id=x")[2], b"paper"); self.assertEqual(get("/paper?id=x")[2], b"paper")
             self.assertTrue(get("/a.js")[1].startswith("text/javascript"))
+            c = http.client.HTTPConnection("127.0.0.1", port); c.request("HEAD", "/a.js"); r = c.getresponse()
+            self.assertEqual((r.status, r.getheader("Content-Length"), r.read()), (200, "2", b""))
             for path in ("/../../secret.txt", "/%2e%2e/%2e%2e/secret.txt", "/..%2f..%2fsecret.txt", "/nothing", "/%00"):
                 self.assertEqual(get(path)[0], 404, path)
         finally:

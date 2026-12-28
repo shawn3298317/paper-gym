@@ -1,6 +1,6 @@
 # Contract, version 1
 
-The player is shared. A paper supplies data and, when it helps, sandboxed visuals. Nothing in one paper's folder can change how another paper renders.
+The app is shared. A paper supplies data and, when it helps, sandboxed visuals. Nothing in one paper's folder can change how another paper renders.
 
 | Shared, fixed | Per paper, free |
 |---|---|

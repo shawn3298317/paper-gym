@@ -46,4 +46,4 @@ export interface Job { stage: Stage; note: string; seconds: number }
 export interface Rev { studio: string; events: number; agent: { on?: boolean; busy?: boolean }; undo?: boolean; compile?: Job | null }
 export interface Thread { id: string; anchor: string | null; kind: string; open: boolean; events: { from: string; text: string }[] }
 export interface PaperReply { studio: Studio | null; errors: string[]; warnings: string[]; threads: Thread[]; rev: Rev; pdf: boolean; state: unknown }
-export interface PaperCard { id: string; title: string; short: string; total: number; done: number; minutes: number; error: string | null; compile: Job | null }
+export interface PaperCard { id: string; title: string; short: string; total: number; done: number; minutes: number; error: string | null; compile: Job | null; steps: { id: string; title: string; minutes: number; intro: string; done: boolean }[] }

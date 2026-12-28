@@ -1,5 +1,5 @@
 {
   "permissions": {
-    "deny": ["Edit(/player/**)", "Edit(/tests/**)", "Edit(/state/**)", "Edit(/threads/**)", "Edit(/history/**)", "Edit(/gym.py)", "Edit(/CONTRACT.md)", "Edit(/.claude/**)"]
+    "deny": ["Edit(/web/**)", "Edit(/library/atlas.json)", "Edit(/tests/**)", "Edit(/state/**)", "Edit(/threads/**)", "Edit(/history/**)", "Edit(/gym.py)", "Edit(/CONTRACT.md)", "Edit(/.claude/**)"]
   }
 }
