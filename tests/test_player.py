@@ -1,4 +1,4 @@
-"""Drives the player in a real browser. Skipped when Playwright is missing. Run: python3 tests/test_player.py"""
+"""Drives the player in a real browser. Skipped when Playwright is missing. Run: uv run tests/test_player.py"""
 import json, os, pathlib, shutil, socket, subprocess, sys, tempfile, threading, time, unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 try:
@@ -14,7 +14,7 @@ def free_port():
         s.bind(("127.0.0.1", 0)); return s.getsockname()[1]
 
 
-@unittest.skipUnless(sync_playwright, "needs `pip install playwright` and `playwright install chromium`")
+@unittest.skipUnless(sync_playwright, "needs `uv sync` and `uv run playwright install chromium`")
 class Player(unittest.TestCase):
     isolated = True
 

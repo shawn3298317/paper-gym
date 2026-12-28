@@ -709,7 +709,7 @@ def backup(dest):
     out.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         for f in ROOT.rglob("*"):
-            if f.is_file() and f.suffix not in (".pdf", ".zip", ".tmp", ".pyc") and not {HIST, WORK} & set(f.parents):
+            if f.is_file() and f.suffix not in (".pdf", ".zip", ".tmp", ".pyc") and not {HIST, WORK, ROOT / ".venv"} & set(f.parents):
                 z.write(f, f.relative_to(ROOT))
     if dest.startswith("gs://"):
         subprocess.run(["gcloud", "storage", "cp", str(out), dest.rstrip("/") + "/"], check=True)

@@ -1,9 +1,9 @@
 """Run with: python3 tests/test_gym.py. Works on a temporary copy; never touches your papers."""
-import contextlib, http.client, json, os, pathlib, shutil, sys, tempfile, threading, unittest
+import contextlib, http.client, json, os, pathlib, shutil, sys, tempfile, threading, unittest, zipfile
 SRC = pathlib.Path(__file__).resolve().parent.parent
 TMP = pathlib.Path(tempfile.mkdtemp())
 ROOT = TMP / "gym"
-shutil.copytree(SRC, ROOT, ignore=shutil.ignore_patterns("history", "threads", "state", ".work", "*.pdf", ".git", "__pycache__"))
+shutil.copytree(SRC, ROOT, ignore=shutil.ignore_patterns(".venv", "history", "threads", "state", ".work", "*.pdf", ".git", "__pycache__"))
 fake = ROOT / "tests" / "fake_claude.py"
 fake.chmod(0o755)
 os.environ.update(GYM_ROOT=str(ROOT), GYM_CLAUDE=str(fake), GYM_PORT="0", ANTHROPIC_API_KEY="must-not-leak")
@@ -393,6 +393,16 @@ class T(unittest.TestCase):
         x = {"type": "judge", "claims": [{"text": "a", "verdict": 1, "why": "b"}]}
         self.assertEqual(gym.signature(x), "2-970912aaac")
         self.assertEqual(gym.signature({"type": "choice", "q": "a", "options": ["b", "c"], "answer": 0, "why": "d"}), "2-345bdccf9b")
+
+    def test_backup_has_the_answers_but_not_the_environment(self):
+        (gym.STATE / f"{A}.json").write_text("{}")
+        (ROOT / ".venv").mkdir(); (ROOT / ".venv" / "lib.py").write_text("x")
+        with tempfile.TemporaryDirectory() as out, contextlib.redirect_stdout(None):
+            gym.backup(out)
+            names = zipfile.ZipFile(next(pathlib.Path(out).iterdir())).namelist()
+        shutil.rmtree(ROOT / ".venv"); (gym.STATE / f"{A}.json").unlink()
+        self.assertIn(f"state/{A}.json", names)
+        self.assertEqual([n for n in names if n.startswith(".venv")], [])
 
     def test_bad_ids(self):
         for i in ("../x", "a/b", "", ".."):
