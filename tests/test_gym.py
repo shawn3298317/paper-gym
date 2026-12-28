@@ -1,5 +1,5 @@
 """Run with: python3 tests/test_gym.py. Works on a temporary copy; never touches your papers."""
-import contextlib, http.client, json, os, pathlib, shutil, sys, tempfile, threading, unittest, zipfile
+import contextlib, http.client, io, json, os, pathlib, shutil, signal, subprocess, sys, tempfile, threading, time, unittest, zipfile
 SRC = pathlib.Path(__file__).resolve().parent.parent
 SAMPLE = SRC / "tests" / "library"  # frozen, so your own papers can change freely
 TMP = pathlib.Path(tempfile.mkdtemp())
@@ -20,7 +20,7 @@ def reset():
     shutil.copytree(gym.LIB / A, b)
     s = json.loads((b / "studio.json").read_text()); s["id"] = B
     (b / "studio.json").write_text(json.dumps(s))
-    for d in (gym.THREADS, gym.HIST):
+    for d in (gym.THREADS, gym.HIST, gym.WORK):
         shutil.rmtree(d, ignore_errors=True); d.mkdir()
 
 
@@ -74,8 +74,8 @@ def server():
 class T(unittest.TestCase):
     setUp = lambda self: reset()
 
-    def test_all_papers_meet_contract(self):
-        for d in (SRC / "library").iterdir():
+    def test_sample_paper_meets_contract(self):
+        for d in SAMPLE.iterdir():
             if (d / "studio.json").exists():
                 self.assertEqual(gym.check(d.name, d).broken, [], d.name)
 
@@ -115,7 +115,7 @@ class T(unittest.TestCase):
             ask("why?")
         finally:
             gym.subprocess.run = real
-        self.assertIn("--safe-mode", seen["cmd"]); self.assertIn((SRC / "agent" / "rules.md").read_text(), seen["cmd"]); self.assertFalse(seen["claude_md"])
+        self.assertIn("--safe-mode", seen["cmd"]); self.assertNotIn("Bash", seen["cmd"][seen["cmd"].index("--tools") + 1]); self.assertIn((SRC / "agent" / "rules.md").read_text(), seen["cmd"]); self.assertFalse(seen["claude_md"])
         denied = json.loads(seen["settings"])["permissions"]["deny"]
         for path in ("player/**", "tests/**", "state/**", "threads/**", "history/**", "gym.py", "CONTRACT.md", ".claude/**"):
             self.assertIn(f"Edit(/{path})", denied)
@@ -398,6 +398,100 @@ class T(unittest.TestCase):
         with contextlib.redirect_stdout(None):
             self.assertFalse(gym.compile_papers([B]))
         self.assertEqual(tree(gym.LIB / B), was)
+
+    def compile_seen(self, runs, pid=B):
+        """Compile with `runs` as the results of the agent. Returns the stage the app shows during each run, and after."""
+        (gym.LIB / pid / "text.md").write_text("95.0 90.6 79.8"); seen, left = [], list(runs)
+
+        def run(d, *a, **k):
+            seen.append(gym.progress(pid)["stage"]); r = left.pop(0)
+            if isinstance(r, BaseException):
+                raise r
+            return r
+        real, gym.run_claude = gym.run_claude, run
+        try:
+            with contextlib.redirect_stdout(None):
+                gym.compile_papers([pid])
+        finally:
+            gym.run_claude = real
+        return seen, gym.progress(pid)
+
+    def test_app_sees_each_stage_of_a_compile(self):
+        self.assertIsNone(gym.progress(B))
+        seen, end = self.compile_seen([(True, ""), (True, "")])
+        self.assertEqual(seen, ["compiling", "reviewing"]); self.assertEqual(end["stage"], "done")
+
+    def test_failed_compile_says_why(self):
+        self.assertEqual(self.compile_seen([(False, "Stopped after 40 minutes.")])[1]["stage"], "failed")
+        self.assertIn("Stopped after 40 minutes.", gym.progress(B)["note"])
+        end = self.compile_seen([RuntimeError("boom")])[1]
+        self.assertEqual(end["stage"], "failed"); self.assertIn("boom", end["note"])
+
+    def test_compile_without_the_agent_rules_is_reported(self):
+        f = ROOT / "agent" / "rules.md"; was = f.read_text(); f.unlink()
+        (gym.LIB / B / "text.md").write_text("x")
+        try:
+            with contextlib.redirect_stdout(None):
+                self.assertFalse(gym.compile_papers([B]))
+        finally:
+            f.write_text(was)
+        self.assertEqual(gym.progress(B)["stage"], "failed")
+
+    def test_one_crash_does_not_stop_the_other_papers(self):
+        for p in (A, B):
+            (gym.LIB / p / "text.md").write_text("95.0 90.6 79.8")
+
+        def run(d, *a, **k):
+            if d.name == A:
+                raise RuntimeError("boom")
+            return True, ""
+        real, gym.run_claude = gym.run_claude, run
+        try:
+            with contextlib.redirect_stdout(None):
+                self.assertFalse(gym.compile_papers([A, B]))
+        finally:
+            gym.run_claude = real
+        self.assertEqual([gym.progress(p)["stage"] for p in (A, B)], ["failed", "done"])
+
+    def test_killed_compile_shows_as_stopped_and_can_run_again(self):
+        (gym.LIB / B / "text.md").write_text("x")
+        code = "import gym,time; gym.run_claude=lambda *a,**k: time.sleep(60); gym.compile_papers(['other'])"
+        p = subprocess.Popen([sys.executable, "-c", code], cwd=SRC)
+        try:
+            end = time.time() + 10
+            while (gym.progress(B) or {}).get("stage") != "compiling" and time.time() < end:
+                time.sleep(.05)
+            self.assertEqual(gym.progress(B)["stage"], "compiling")
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertFalse(gym.compile_papers([B]))
+            self.assertIn("already", out.getvalue()); self.assertEqual(gym.progress(B)["stage"], "compiling")
+        finally:
+            p.send_signal(signal.SIGKILL); p.wait()
+        self.assertEqual(gym.progress(B)["stage"], "stopped")
+        self.assertEqual(self.compile_seen([(True, ""), (True, "")])[1]["stage"], "done")
+
+    def test_damaged_status_file_does_not_hide_papers(self):
+        gym.STATUS.mkdir(parents=True); (gym.STATUS / f"{B}.json").write_text("{bad")
+        with server() as call:
+            code, papers = call("GET", "/api/papers")
+            self.assertEqual((code, len(papers)), (200, 2)); self.assertEqual(call("GET", f"/api/papers/{B}/rev")[0], 200)
+
+    def test_app_is_told_about_a_compile(self):
+        (gym.LIB / B / "studio.json").unlink(); gym.good.clear()
+        with server() as call:
+            def run(d, *a, **k):
+                lib = {p["id"]: p["compile"] for p in call("GET", "/api/papers")[1]}
+                self.assertIsNone(lib[A]); self.assertEqual(lib[B]["stage"], "compiling")
+                self.assertEqual(call("GET", f"/api/papers/{B}/rev")[1]["compile"]["stage"], "compiling")
+                return False, "no"
+            real, gym.run_claude = gym.run_claude, run
+            (gym.LIB / B / "text.md").write_text("x")
+            try:
+                with contextlib.redirect_stdout(None):
+                    gym.compile_papers([B])
+            finally:
+                gym.run_claude = real
+            self.assertEqual(call("GET", f"/api/papers/{B}")[1]["rev"]["compile"]["note"][:2], "no")
 
     def test_damaged_answers_file_does_not_hide_other_papers(self):
         (gym.STATE / f"{B}.json").write_text("{bad")

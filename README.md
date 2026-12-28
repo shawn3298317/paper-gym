@@ -15,9 +15,11 @@ Add a batch:
     python3 gym.py add 2510.13786 2606.16062 2503.14476
     python3 gym.py compile 2510.13786 2606.16062 2503.14476
 
+The app shows each compile as it runs: waiting, compiling, reviewing, and then the paper, or why it failed. The paper opens by itself when it is ready.
+
 Leave comments in the app while it runs. The agent waits without using any model, picks up a message within a few seconds, edits a private copy of that paper, and replies in the same thread. The change goes live only if it passes the checker and you did not edit the paper in the meantime. Undo restores the version before the last change.
 
-- The agent sees only `agent/rules.md` and `agent/settings.json`, not your own Claude Code instructions, plugins or hooks. `CLAUDE.md` is for sessions that develop the app.
+- The agent follows `agent/rules.md` and `agent/settings.json`. It does not get your own Claude Code instructions, plugins or hooks, and it has no shell. `CLAUDE.md` is for sessions that develop the app.
 - Data: `library/` content, `state/` answers, `threads/` messages, `history/` snapshots, `.work/` copies the agent is editing and drafts from failed compiles.
 - Backup: `python3 gym.py backup ~/Backups` or `python3 gym.py backup gs://your-bucket/gym`. PDFs are left out.
 - Tests: `uv run tests/test_gym.py`. Browser tests: `uv run playwright install chromium` once, then `uv run tests/test_player.py`.

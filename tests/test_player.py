@@ -1,5 +1,5 @@
 """Drives the player in a real browser. Skipped when Playwright is missing. Run: uv run tests/test_player.py"""
-import json, os, pathlib, shutil, socket, subprocess, sys, tempfile, threading, time, unittest
+import contextlib, fcntl, json, os, pathlib, shutil, socket, subprocess, sys, tempfile, threading, time, unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 try:
     from playwright.sync_api import sync_playwright
@@ -69,6 +69,40 @@ class Player(unittest.TestCase):
     def visual(self, js):
         (self.root / "library" / A / "visuals" / "test.js").write_text(js)
         self.edit(lambda x, s: s["exercises"].insert(0, {"id": "test", "type": "visual", "visual": "test", "title": "Test", "minutes": 1}))
+
+    @contextlib.contextmanager
+    def compiling(self):
+        """Stand in for a `compile` process. Yields a function that sets the stage; the process ends with the block."""
+        d = self.root / ".work" / "status"; d.mkdir(parents=True, exist_ok=True)
+
+        def stage(name, note="", ago=0):
+            tmp = d / "tmp"; tmp.write_text(json.dumps({"stage": name, "note": note, "began": time.time() - ago})); tmp.replace(d / f"{A}.json")
+        with (d / f"{A}.lock").open("a") as f:
+            fcntl.flock(f, fcntl.LOCK_EX); yield stage
+
+    def test_uncompiled_paper_follows_its_compile_and_opens(self):
+        f = self.root / "library" / A / "studio.json"; ready = f.read_text(); f.unlink()
+        p = self.context.new_page(); p.set_default_timeout(5000)
+        p.goto(f"http://localhost:{self.port}/#{A}"); p.wait_for_selector("text=Run uv run gym.py compile")
+        with self.compiling() as stage:
+            stage("compiling", ago=130); p.wait_for_selector("text=Claude is compiling this paper, 2 min so far")
+            stage("reviewing"); p.wait_for_selector("text=Claude is reviewing its own draft")
+        p.wait_for_selector("text=stopped before it finished")
+        with self.compiling() as stage:
+            stage("failed", "<b>why</b>")
+        p.wait_for_selector("text=The last compile failed: <b>why</b>")
+        f.write_text(ready); p.wait_for_selector("#nav button")
+        p.click("[data-go=stall]"); p.click("[data-i='0']")
+        self.assertTrue(self.until(lambda: "stall" in self.saved()))
+
+    def test_library_follows_a_compile_and_keeps_the_focus(self):
+        p = self.context.new_page(); p.set_default_timeout(5000)
+        p.goto(f"http://localhost:{self.port}/"); p.focus(f"[data-open='{A}']")
+        with self.compiling() as stage:
+            stage("queued"); p.wait_for_selector("text=Waiting to compile")
+            self.assertEqual(p.evaluate("document.activeElement.dataset.open"), A)
+            stage("done"); p.wait_for_selector("text=Waiting to compile", state="detached")
+        p.click(f"[data-open='{A}']"); p.wait_for_selector("#nav button")
 
     def test_two_tabs_keep_both_answers(self):
         a, b = self.open("judge"), self.open("credit")
