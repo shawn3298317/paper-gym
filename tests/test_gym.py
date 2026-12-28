@@ -1,6 +1,7 @@
 """Run with: python3 tests/test_gym.py. Works on a temporary copy; never touches your papers."""
 import contextlib, http.client, json, os, pathlib, shutil, sys, tempfile, threading, unittest, zipfile
 SRC = pathlib.Path(__file__).resolve().parent.parent
+SAMPLE = SRC / "tests" / "library"  # frozen, so your own papers can change freely
 TMP = pathlib.Path(tempfile.mkdtemp())
 ROOT = TMP / "gym"
 shutil.copytree(SRC, ROOT, ignore=shutil.ignore_patterns(".venv", "history", "threads", "state", ".work", "*.pdf", ".git", "__pycache__"))
@@ -14,7 +15,7 @@ A, B = "2607.07508", "other"
 
 def reset():
     gym.STATE.mkdir(exist_ok=True)
-    shutil.rmtree(gym.LIB); shutil.copytree(SRC / "library", gym.LIB)
+    shutil.rmtree(gym.LIB); shutil.copytree(SAMPLE, gym.LIB)
     b = gym.LIB / B
     shutil.copytree(gym.LIB / A, b)
     s = json.loads((b / "studio.json").read_text()); s["id"] = B
@@ -76,7 +77,7 @@ class T(unittest.TestCase):
     def test_all_papers_meet_contract(self):
         for d in (SRC / "library").iterdir():
             if (d / "studio.json").exists():
-                self.assertEqual(gym.check(d.name).broken, [], d.name)
+                self.assertEqual(gym.check(d.name, d).broken, [], d.name)
 
     def test_change_reply_and_undo(self):
         n = len(gym.read_json(gym.LIB / A / "studio.json")["exercises"])
@@ -102,6 +103,30 @@ class T(unittest.TestCase):
         ask("ESCAPE")
         self.assertEqual({d: tree(ROOT / d) for d in was}, was)
         self.assertEqual(source.read_text(), "the paper")
+
+    def test_agent_gets_its_own_rules_and_not_the_development_ones(self):
+        seen = {}
+
+        def look(cmd, cwd, **k):
+            seen.update(cmd=cmd, settings=(cwd / ".claude" / "settings.json").read_text(), claude_md=(cwd / "CLAUDE.md").exists())
+            return real(cmd, cwd=cwd, **k)
+        real, gym.subprocess.run = gym.subprocess.run, look
+        try:
+            ask("why?")
+        finally:
+            gym.subprocess.run = real
+        self.assertIn("--safe-mode", seen["cmd"]); self.assertIn((SRC / "agent" / "rules.md").read_text(), seen["cmd"]); self.assertFalse(seen["claude_md"])
+        denied = json.loads(seen["settings"])["permissions"]["deny"]
+        for path in ("player/**", "tests/**", "state/**", "threads/**", "history/**", "gym.py", "CONTRACT.md", ".claude/**"):
+            self.assertIn(f"Edit(/{path})", denied)
+
+    def test_agent_does_not_run_without_its_settings(self):
+        f = ROOT / "agent" / "settings.json"; was = f.read_text(); f.unlink()
+        try:
+            ask("ADD")
+        finally:
+            f.write_text(was)
+        self.assertEqual(last()["from"], "error"); self.assertNotIn('"extra"', (gym.LIB / A / "studio.json").read_text())
 
     def test_undo_and_edits_elsewhere_survive_a_run(self):
         ask("ADD", B)
@@ -365,7 +390,7 @@ class T(unittest.TestCase):
         (gym.LIB / A / "text.md").write_text("95.0 90.6 79.8")
         for name, change in bad.items():
             with self.subTest(name):
-                shutil.copy(SRC / "library" / A / "studio.json", gym.LIB / A); edit(A, change)
+                shutil.copy(SAMPLE / A / "studio.json", gym.LIB / A); edit(A, change)
                 self.assertTrue(gym.check(A).broken)
 
     def test_failed_compile_keeps_the_live_paper(self):
@@ -420,6 +445,6 @@ class T(unittest.TestCase):
 
 if __name__ == "__main__":
     try:
-        unittest.main(exit=False)
+        unittest.main()
     finally:
         shutil.rmtree(TMP)

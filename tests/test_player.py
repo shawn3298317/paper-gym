@@ -7,6 +7,7 @@ except ImportError:
     sync_playwright = None
 SRC = pathlib.Path(__file__).resolve().parent.parent
 A = "2607.07508"
+SAMPLE = SRC / "tests" / "library"  # frozen, so your own papers can change freely
 
 
 def free_port():
@@ -21,8 +22,8 @@ class Player(unittest.TestCase):
     def setUp(self):
         self.root = pathlib.Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.root)
-        for name in ("gym.py", "player", "library"):
-            (shutil.copytree if (SRC / name).is_dir() else shutil.copy)(SRC / name, self.root / name)
+        for frm in (SRC / "gym.py", SRC / "player", SAMPLE):
+            (shutil.copytree if frm.is_dir() else shutil.copy)(frm, self.root / frm.name)
         self.port, self.srv = free_port(), None
         self.start(); self.addCleanup(self.stop)
         pw = sync_playwright().start(); self.addCleanup(pw.stop)
@@ -203,7 +204,7 @@ class Player(unittest.TestCase):
         self.addCleanup(sink.server_close); self.addCleanup(sink.shutdown)
         url = f"http://127.0.0.1:{sink.server_address[1]}/leak"
         for js in (f"location.href = '{url}'", f"fetch('{url}').catch(() => {{}})", f"new Image().src = '{url}'", f"document.head.insertAdjacentHTML('beforeend', '<meta http-equiv=refresh content=\"0;url={url}\">')"):
-            shutil.copy(SRC / "library" / A / "studio.json", self.root / "library" / A)
+            shutil.copy(SAMPLE / A / "studio.json", self.root / "library" / A)
             self.visual(f"function mount(el, gym) {{ el.textContent = 'x'; {js} }}")
             p = self.open("test"); p.wait_for_timeout(700); p.close()
         self.assertEqual(hits, [])

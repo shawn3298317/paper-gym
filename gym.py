@@ -420,10 +420,10 @@ def workspace(pid):
     try:
         d = root / "library" / pid
         shutil.copytree(paper_dir(pid), d)
-        for f in ("CONTRACT.md", ".claude/settings.json", f"state/{pid}.json"):
-            if (ROOT / f).exists():
-                (root / f).parent.mkdir(exist_ok=True)
-                shutil.copyfile(ROOT / f, root / f)
+        for frm, to in (("CONTRACT.md",) * 2, ("agent/settings.json", ".claude/settings.json"), (f"state/{pid}.json",) * 2):
+            if (ROOT / frm).exists() or not frm.startswith("state/"):  # only the answers may be missing
+                (root / to).parent.mkdir(exist_ok=True)
+                shutil.copyfile(ROOT / frm, root / to)
         if pid != EXAMPLE and (LIB / EXAMPLE).exists():
             replace(root / "library" / EXAMPLE, LIB / EXAMPLE)
         yield d
@@ -433,7 +433,9 @@ def workspace(pid):
 
 def run_claude(d, prompt, minutes=20):
     env = {k: v for k, v in os.environ.items() if k not in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")}  # use the normal login
-    cmd = [CLAUDE, "-p", "--output-format", "json", "--permission-mode", "dontAsk", "--allowedTools", f"Edit(/{d.resolve()}/**)"]
+    # Safe mode leaves out every CLAUDE.md, skill, plugin and hook on this computer. Permissions still apply.
+    cmd = [CLAUDE, "-p", "--safe-mode", "--append-system-prompt", (ROOT / "agent" / "rules.md").read_text("utf8"),
+           "--output-format", "json", "--permission-mode", "dontAsk", "--allowedTools", f"Edit(/{d.resolve()}/**)"]
     try:
         r = subprocess.run(cmd, input=prompt, cwd=d.parent.parent, env=env, capture_output=True, text=True, timeout=minutes * 60)
     except FileNotFoundError:

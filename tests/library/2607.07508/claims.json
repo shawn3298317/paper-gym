@@ -1,0 +1,52 @@
+[
+ {
+  "claim": "Each prompt gets one rollout, which trains as soon as it finishes, so no group has to wait.",
+  "where": "Section 3",
+  "strength": "supported"
+ },
+ {
+  "claim": "Tokens whose ratio leaves the band get weight 0 instead of being clipped to its edge.",
+  "where": "Section 3.1, Equation 3",
+  "strength": "supported"
+ },
+ {
+  "claim": "Advantages link action to action and skip tool output.",
+  "where": "Section 3.2, Equations 4 and 5",
+  "strength": "supported"
+ },
+ {
+  "claim": "The critic's instability comes mostly from its attention layers, so freezing them helps.",
+  "where": "Section 3.2; Table 3",
+  "strength": "weak"
+ },
+ {
+  "claim": "Updating the critic twice per policy step beats updating it once.",
+  "where": "Table 3",
+  "strength": "supported"
+ },
+ {
+  "claim": "Pretraining the critic on more data is essential.",
+  "where": "Section 3.2",
+  "strength": "weak"
+ },
+ {
+  "claim": "SAO clearly beats GRPO on real coding tasks.",
+  "where": "Table 2",
+  "strength": "weak"
+ },
+ {
+  "claim": "A learned critic matters; a simple running average will not do.",
+  "where": "Table 4",
+  "strength": "supported"
+ },
+ {
+  "claim": "SAO is 13 points better than GRPO at math.",
+  "where": "Table 1",
+  "strength": "weak"
+ },
+ {
+  "claim": "SAO can adapt a live product to changing users.",
+  "where": "Section 4.5",
+  "strength": "not tested"
+ }
+]
