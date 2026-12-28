@@ -6,18 +6,9 @@
  "url": "https://arxiv.org/abs/2607.07508",
  "type": "method",
  "check": [
-  {
-   "id": "theme",
-   "q": "What is the main theme, in one line?"
-  },
-  {
-   "id": "place",
-   "q": "Where does it sit in the field? What came just before it?"
-  },
-  {
-   "id": "open",
-   "q": "What are you still unsure about?"
-  }
+  {"id": "theme", "q": "What is the main theme, in one line?"},
+  {"id": "place", "q": "Where does it sit in the field? What came just before it?"},
+  {"id": "open", "q": "What are you still unsure about?"}
  ],
  "exercises": [
   {
@@ -25,6 +16,7 @@
    "type": "choice",
    "title": "Why is the GPU waiting?",
    "minutes": 4,
+   "parked": true,
    "intro": "Eight attempts at one task start together. Some finish in five turns, some need a hundred. GRPO scores each against the group average, so it needs all eight.",
    "q": "Attempts are spread evenly from quick to slow. How much of the group's time is spent finished but waiting?",
    "options": [
@@ -33,21 +25,19 @@
     "About half"
    ],
    "answer": 2,
-   "why": "With this spread, about half. The exact share is an illustration; the bottleneck is the paper's argument. With equal lengths the group costs nothing, so GRPO suits short, even problems.",
+   "why": "With this spread, about half. That share is an illustration: the paper argues that groups wait, but reports no measured waiting time. With equal lengths the group adds no waiting, so on short, even problems this argument against GRPO disappears.",
    "visual": "stall",
    "evidence": [
-    {
-     "where": "Section 3, Figure 2"
-    }
+    {"where": "Section 3, Figure 2", "quote": "GRPO must wait until all trajectories in a group are generated before training can begin."}
    ],
-   "next": "The group average was doing a job. What replaces it?",
-   "parked": true
+   "next": "The group average was doing a job. What replaces it?"
   },
   {
    "id": "field",
    "type": "match",
    "title": "Where this paper came from",
    "minutes": 6,
+   "parked": true,
    "intro": "Each group of work fixed something and left something open. Match each gap to the work that left it.",
    "items": [
     {
@@ -87,11 +77,13 @@
     }
    ],
    "evidence": [
-    {
-     "where": "Sections 5.1 and 5.2"
-    }
-   ],
-   "parked": true
+    {"where": "Section 2, PPO", "quote": "of the model parameters for the value function, essentially doubling the memory footprint during"},
+    {"where": "Section 5.1, GRPO", "quote": "synchronization barrier: updates must wait until all group members are generated, exacerbating"},
+    {"where": "Section 5.1, clipping work", "quote": "works focus primarily on synchronous RL, where exact importance-sampling ratios are easier to"},
+    {"where": "Section 5.2, systems", "quote": "On the systems side, AReaL [Fu et al., 2025] fully decouples rollout from training and incorporates"},
+    {"where": "Section 1, what the systems left open", "quote": "attempts for asynchronous RL but mainly focus on efficiency optimization rather than effectiveness."},
+    {"where": "Appendix B, SAO", "quote": "deployment requires infrastructure that can reliably preserve token-level behavior probabilities during"}
+   ]
   },
   {
    "id": "map",
@@ -134,7 +126,7 @@
      "sub": "2 updates per policy step",
      "receives": "The trajectory, scored token by token.",
      "does": "Predicts the return, replacing the group average as the baseline. Its attention weights stay frozen. The paper calls pretraining it on more data essential, and does not give the amount.",
-     "passes": "V at each action’s first and last token."
+     "passes": "V at every action token."
     },
     {
      "id": "gae",
@@ -186,24 +178,19 @@
     "label": "fresher weights, always a little behind"
    },
    "evidence": [
-    {
-     "where": "Section 3"
-    },
-    {
-     "where": "Equations 1 to 5"
-    },
-    {
-     "where": "Section 3.2, value pretraining and frozen attention"
-    }
+    {"where": "Section 3.1, logged log-probs", "quote": "of separate old-policy inference by utilizing the log-probabilities generated during the rollout phase."},
+    {"where": "Section 3.1, weight sync", "quote": "rollout mismatch. However, as rollout engines may undergo multiple updates during a single"},
+    {"where": "Section 3.2, value model", "quote": "value model. During the RL training, we freeze the parameters of the attention modules in"},
+    {"where": "Section 3.2, Equations 4 and 5", "quote": "bypass environment feedback tokens, linking the value of the current action directly to the value of"}
    ],
    "next": "One box throws tokens away on purpose. Why is that better than shrinking them?"
   },
   {
-   "id": "derive",
+   "id": "derive-update",
    "type": "derive",
    "title": "Derive the update",
    "minutes": 8,
-   "intro": "Try each line on paper before you choose.",
+   "intro": "This is the paper's importance sampling and trust region, one line at a time. Try each line on paper before you choose.",
    "steps": [
     {
      "q": "Attempts came from an older policy, but you want the gradient for the current one. Which rewrite is correct?",
@@ -214,21 +201,21 @@
      ],
      "answer": 1,
      "eq": "Σ π_now · A·∇log π_now = Σ π_rollout · (π_now / π_rollout) · A·∇log π_now",
-     "why": "Multiply and divide by the policy you sampled from. The ratio repairs the mismatch."
+     "why": "Multiply and divide by the policy you sampled from. A token the current policy likes more than the rollout policy did was sampled too rarely, so it counts for more."
     },
     {
-     "q": "Computing r needs the old policy's probability. What is the cheapest correct source?",
+     "q": "The rollout engine changed weights twice while this trajectory was being written. What goes in the denominator of r?",
      "options": [
-      "Keep old checkpoints and run them again",
-      "Use the log-probs saved when the token was sampled",
-      "Assume r is 1, since the lag is small"
+      "The trainer's latest old policy, run again on the finished text",
+      "The log-prob saved when each token was sampled",
+      "The policy that wrote the first token, used for the whole trajectory"
      ],
      "answer": 1,
      "eq": "r = exp( log π_now − log π_rollout )",
-     "why": "The rollout engine already knew this number. The price is that it must be preserved exactly."
+     "why": "Different tokens came from different weights, so no single checkpoint is right for all of them. The paper's plain GRPO baseline keeps the latest old policy. SAO uses the number the engine already had, which must then be preserved exactly."
     },
     {
-     "q": "A few tokens have r = 40. What does SAO do outside its band?",
+     "q": "Suppose a few tokens have r = 40. What does SAO do outside its band?",
      "options": [
       "Set r to the nearest edge of the band",
       "Set the whole token's weight to 0",
@@ -236,7 +223,7 @@
      ],
      "answer": 1,
      "eq": "f(r) = r  if 1−ε_l < r < 1+ε_h,  else 0",
-     "why": "That far out, the sample says little about the current policy, so it is dropped. This adds bias, which the authors accept."
+     "why": "That far out, the two policies disagree so much that the sample is a poor guide, so the token is dropped. Setting r to the edge would give the least trustworthy tokens the largest weight allowed. Dropping tokens also adds bias; that is our inference. The bias the authors say they accept comes from using the rollout log-probs directly."
     },
     {
      "q": "Which loss gives exactly f(r) · A · ∇log π?",
@@ -247,13 +234,14 @@
      ],
      "answer": 0,
      "eq": "loss = − stop_grad( f(r) ) · A · log π_now",
-     "why": "Differentiating through f(r) adds the term r · log π · A · ∇log π. The paper never mentions a stop-gradient, in Equations 1 to 3 or in the text. Holding f(r) constant is our reading, because it gives the gradient that the paper describes."
+     "why": "Differentiating through f(r) adds the term r · log π · A · ∇log π. The paper never mentions a stop-gradient. Holding f(r) constant is our inference, because it gives the importance-weighted gradient from the first step."
     }
    ],
    "evidence": [
-    {
-     "where": "Section 3.1, Equations 1 to 3"
-    }
+    {"where": "Section 3.1, the lost old policy", "quote": "rollout mismatch. However, as rollout engines may undergo multiple updates during a single"},
+    {"where": "Section 4.2, the GRPO baseline", "quote": "denotes the standard GRPO with clip-higher implementation Yue et al. [2025], which keeps the latest"},
+    {"where": "Section 3.1, Equation 3", "quote": "range are masked from gradient computation entirely to prevent instabilities arising from extreme"},
+    {"where": "Section 3.1, the accepted bias", "quote": "rollout log-probabilities directly, we accept a controlled degree of off-policy bias in exchange for"}
    ],
    "next": "Now find the token where PPO pushes hardest and SAO does nothing."
   },
@@ -262,6 +250,7 @@
    "type": "choice",
    "title": "Feel the band",
    "minutes": 5,
+   "intro": "A bad token is one with a negative advantage. For coding, the paper sets ε_l = 0.8 and ε_h = 3.0. Work out SAO's band from those before you choose.",
    "q": "A bad token has become 5 times more likely since the rollout. How hard does each loss push it down, with coding settings?",
    "options": [
     "PPO clip pushes at 5, SAO at 0",
@@ -269,45 +258,42 @@
     "Both cap the push near 1"
    ],
    "answer": 0,
-   "why": "PPO's clip stops you over-rewarding good tokens. It leaves the push on bad ones uncapped. SAO's band cuts both sides.",
+   "why": "PPO's clip has two triggers: a good token that is already much more likely, or a bad token that is already much less likely. A bad token that became more likely meets neither, so its push stays at the full ratio. SAO looks only at the ratio: with coding settings the band ends at 4, so 5 is outside and the token is dropped.",
    "visual": "band",
    "evidence": [
-    {
-     "where": "Section 3.1, Equation 3"
-    },
-    {
-     "where": "Section 4.1 for the band settings"
-    }
+    {"where": "Section 3.1, PPO's clip", "quote": "clipping, which clips only selected off-policy tokens with"},
+    {"where": "Section 3.1, SAO's mask", "quote": "range are masked from gradient computation entirely to prevent instabilities arising from extreme"},
+    {"where": "Section 4.1, coding settings", "quote": "as TIR, except for ϵlow = 0.8 and ϵhigh = 3.0."}
    ],
-   "next": "The mask handles stale tokens. Where does A come from without a group?"
+   "next": "The mask handles stale tokens. Is it also where most of the score comes from?"
   },
   {
-   "id": "credit",
-   "type": "compute",
-   "title": "Pass credit over tool output",
-   "minutes": 6,
-   "intro": "An agent acts, reads tool output, acts again. SAO skips the tool output and links action to action. Action 1 ends with V = 0.5. Action 2 starts with V = 0.7 and A = 0.3.",
-   "setup": "δ = reward + γ·V(next action, first token) − V(this action, last token)\nA = δ + γλ·A(next action, first token)",
-   "q": "Reward 0, γ = 1, λ = 0.9. What is A for the last token of action 1?",
-   "answer": 0.47,
-   "tol": 0.005,
-   "hints": [
-    {
-     "near": 0.2,
-     "text": "That is δ. Now add the discounted credit from action 2."
-    },
-    {
-     "near": 0.5,
-     "text": "Close. You left out λ."
-    }
+   "id": "gain-source",
+   "type": "choice",
+   "title": "Where do the points come from?",
+   "minutes": 5,
+   "intro": "Table 1 lets you walk from plain GRPO to full SAO in three steps: add the mask, switch from groups of eight to single rollouts, then add the critic training changes. The middle row is called SAO (w/ DIS only). The paper does not define it, so reading it as single rollouts plus the mask is an inference.",
+   "q": "On AIME 2025, which of the three steps adds the least?",
+   "options": [
+    "Adding the mask to GRPO",
+    "Switching from groups of eight to single rollouts",
+    "Adding the critic training changes"
    ],
-   "why": "δ = 0 + 0.7 − 0.5 = 0.2, then A = 0.2 + 0.9 × 0.3 = 0.47. The state improved, so the action earns credit although its reward was zero.",
+   "answer": 1,
+   "why": "The scores run 84.2, 93.5, 94.2, 97.3. The mask adds 9.3 points, though plain GRPO had collapsed. The switch adds 0.7 and the critic changes add 3.1. BeyondAIME has the same order. HMMT does not: there the switch adds 2.7 and the critic changes 1.6. So the idea in the title is not the main source of points here. Both methods train on 128 rollouts per batch, either 128 prompts once or 16 prompts eight times. Whether fewer attempts per prompt costs exploration is not tested, and neither policy lag nor waiting time is reported.",
    "evidence": [
-    {
-     "where": "Section 3.2, Equations 4 and 5"
-    }
+    {"where": "Table 1, mask on groups", "quote": "GRPO (+ DIS) 93.5 70.8 84.0 70.0"},
+    {"where": "Table 1, mask on single rollouts", "quote": "SAO (w/ DIS only) 94.2 71.5 86.7 71.3"},
+    {"where": "Section 4.1, batch size", "quote": "samples per prompt, yielding the same batch size of 128."}
    ],
-   "next": "So the critic matters. How many points would you bet on it?"
+   "derived": [
+    {"value": 9.3, "from": "93.5 - 84.2"},
+    {"value": 0.7, "from": "94.2 - 93.5"},
+    {"value": 3.1, "from": "97.3 - 94.2"},
+    {"value": 2.7, "from": "86.7 - 84.0"},
+    {"value": 1.6, "from": "88.3 - 86.7"}
+   ],
+   "next": "The critic changes earn their points. Which one would you least want to lose?"
   },
   {
    "id": "bet",
@@ -335,46 +321,32 @@
      "max": 100
     }
    ],
-   "after": "On AIME 2025, dropping the critic hurts most by far. Unfreezing its attention costs 6.7 points, and updating it once costs 2.3. On BeyondAIME those two swap: 0.3 points for unfreezing, 74.8 to 74.5, and 5.0 for one update, 74.8 to 69.8. One benchmark is not a ranking. The authors trace the unfreezing loss to unstable gradients in the attention layers.",
+   "after": "On AIME 2025, dropping the critic hurts most by far: 79.8 is below the 80.4 the model scored before RL. Unfreezing the critic's attention costs 6.7 points, and updating it once costs 2.3. On BeyondAIME those two swap: 0.3 points for unfreezing, 74.8 to 74.5, and 5.0 for one update, 74.8 to 69.8. One benchmark is not a ranking. The authors link the unfreezing loss to larger, less stable critic gradients.",
    "evidence": [
-    {
-     "where": "Section 4.3, Table 3"
-    },
-    {
-     "where": "Section 4.4, Table 4"
-    }
+    {"where": "Section 4.3, Table 3", "quote": "results indicate that a single update is insufficient for the critic to accurately track rapid policy"},
+    {"where": "Section 4.3, Table 4", "quote": "Running mean baseline 79.8 55.3"},
+    {"where": "Section 4.4, Figure 4(b)", "quote": "gradient norms, suggesting unstable optimization dynamics. In contrast, the frozen-attention strategy"}
    ],
-   "next": "The scores are in. Which headline claims survive them? Reviewer 2 is waiting under Parked.",
    "derived": [
-    {
-     "value": 6.7,
-     "from": "97.3 - 90.6"
-    },
-    {
-     "value": 2.3,
-     "from": "97.3 - 95.0"
-    },
-    {
-     "value": 0.3,
-     "from": "74.8 - 74.5"
-    },
-    {
-     "value": 5.0,
-     "from": "74.8 - 69.8"
-    }
-   ]
+    {"value": 6.7, "from": "97.3 - 90.6"},
+    {"value": 2.3, "from": "97.3 - 95.0"},
+    {"value": 0.3, "from": "74.8 - 74.5"},
+    {"value": 5.0, "from": "74.8 - 69.8"}
+   ],
+   "next": "The scores are in. Which headline claims survive them? Reviewer 2 is waiting under Parked."
   },
   {
    "id": "judge",
    "type": "judge",
    "title": "You are reviewer 2",
    "minutes": 7,
+   "parked": true,
    "intro": "Give a reason, then rule. Rulings are Claude's judgment; the scores are the paper's.",
    "claims": [
     {
      "text": "SAO clearly beats GRPO on real coding tasks.",
      "verdict": 1,
-     "why": "29.8 against 27.0 on SWE-bench Verified, where GRPO already has SAO's mask. That is about 14 of 500 tasks, and the standard error on each score is about 2 points. One backbone. Table 2 gives single values, with no spread and no number of runs. Only the math scores are averaged over repeated evaluations."
+     "why": "29.8 against 27.0 on SWE-bench Verified, where GRPO already has SAO's mask. The benchmark has 500 tasks, a figure from outside the paper, so the gap is about 14 tasks and we estimate a standard error of about 2 points on each score. Table 2 covers one backbone and gives single values, with no spread and no number of runs. The paper mentions averaging over repeated runs only for the math scores."
     },
     {
      "text": "A learned critic matters; a simple running average will not do.",
@@ -384,7 +356,7 @@
     {
      "text": "SAO is 13 points better than GRPO at math.",
      "verdict": 1,
-     "why": "The paper reports 97.3 for SAO and 84.2 for plain GRPO on AIME 2025, a gap of 13.1. Plain GRPO has no mask and collapsed near step 160. GRPO with the same mask gets 93.5, so the controlled gap is 3.8."
+     "why": "The paper reports 97.3 for SAO and 84.2 for plain GRPO on AIME 2025, a gap of 13.1. Plain GRPO has no mask and collapsed near step 160, so its score is the last valid one before that. GRPO with the same mask gets 93.5, so the controlled gap is 3.8."
     },
     {
      "text": "SAO can adapt a live product to changing users.",
@@ -393,32 +365,15 @@
     }
    ],
    "evidence": [
-    {
-     "where": "Table 1, math"
-    },
-    {
-     "where": "Table 2, SWE-bench Verified"
-    },
-    {
-     "where": "Table 4, ablations"
-    },
-    {
-     "where": "Section 4.2, the GRPO collapse"
-    },
-    {
-     "where": "Section 4.5, the online simulation"
-    }
+    {"where": "Section 4.2, Tables 1 and 2", "quote": "As shown in Tables 1 and 2, SAO consistently outperforms all baselines on both agentic reasoning"},
+    {"where": "Section 4.1, repeated runs", "quote": "evaluation runs for AIME2025 / HMMT / IMOAnswerBench and 4 runs for BeyondAIME."},
+    {"where": "Section 4.2, the GRPO collapse", "quote": "and coding benchmarks. Standard GRPO suffers from a performance collapse at approximately 160"},
+    {"where": "Section 4.3, the running average", "quote": "In addition, the RL with running-mean reward achieves decent performance, but still lags far from"},
+    {"where": "Appendix B, the online simulation", "quote": "real user-facing online adaptation would require stronger safeguards, monitoring, and privacy review"}
    ],
-   "parked": true,
    "derived": [
-    {
-     "value": 13.1,
-     "from": "97.3 - 84.2"
-    },
-    {
-     "value": 3.8,
-     "from": "97.3 - 93.5"
-    }
+    {"value": 13.1, "from": "97.3 - 84.2"},
+    {"value": 3.8, "from": "97.3 - 93.5"}
    ]
   },
   {
@@ -427,119 +382,13 @@
    "title": "Write the two functions",
    "minutes": 12,
    "parked": true,
-   "intro": "Both bodies are short. The tests check both sides of the band and credit over three actions.",
-   "stub": "import numpy as np\n\ndef sao_weights(logp, logp_roll, eps_l, eps_h):\n    \"\"\"Per-token f(r): r inside the band, 0 outside.\"\"\"\n    ...\n\ndef skip_obs_gae(rewards, v_first, v_last, gamma, lam):\n    \"\"\"One advantage per action. Value after the end is 0.\"\"\"\n    ...\n",
-   "tests": "w = sao_weights(np.log([1.0, 0.1, 3.9, 5.0]), np.zeros(4), 0.8, 3.0)\nassert np.allclose(w, [1.0, 0.0, 3.9, 0.0])          # masked, not clipped to 4.0\na = skip_obs_gae([0, 0, 1], [0.4, 0.7, 0.8], [0.5, 0.6, 0.9], 1.0, 0.9)\nassert np.allclose(a, [0.461, 0.29, 0.1])            # last action: 1 - 0.9\nb = skip_obs_gae([0, 1], [0.4, 0.7], [0.5, 0.6], 0.5, 0.9)\nassert np.allclose(b, [0.03, 0.4])                   # gamma discounts both the value and the credit\nprint(\"both pass\")",
-   "reference": "import numpy as np\n\ndef sao_weights(logp, logp_roll, eps_l, eps_h):\n    r = np.exp(logp - logp_roll)\n    return np.where((r > 1 - eps_l) & (r < 1 + eps_h), r, 0.0)\n\ndef skip_obs_gae(rewards, v_first, v_last, gamma, lam):\n    n, adv, nxt = len(rewards), np.zeros(len(rewards)), 0.0\n    for i in reversed(range(n)):\n        v_next = v_first[i + 1] if i + 1 < n else 0.0\n        delta = rewards[i] + gamma * v_next - v_last[i]\n        adv[i] = nxt = delta + gamma * lam * nxt\n    return adv",
+   "intro": "Both bodies are short. The second works token by token: each action token links to the next action token, even when tool output sits between them. The tests check both sides of the band and credit across a tool-output gap.",
+   "stub": "import numpy as np\n\ndef sao_weights(logp, logp_roll, eps_l, eps_h):\n    \"\"\"Per-token f(r): r inside the band, 0 outside.\"\"\"\n    ...\n\ndef skip_obs_gae(rewards, values, is_action, gamma, lam):\n    \"\"\"One advantage per token, 0 on tool output (is_action 0).\n    Rewards sit on action tokens. Value after the end is 0.\"\"\"\n    ...\n",
+   "tests": "w = sao_weights(np.log([1.0, 0.1, 3.9, 5.0]), np.zeros(4), 0.8, 3.0)\nassert np.allclose(w, [1.0, 0.0, 3.9, 0.0])          # masked, not clipped to 4.0\n# two action tokens, two tool-output tokens, two action tokens\na = skip_obs_gae([0, 0, 0, 0, 0, 1], [0.4, 0.5, 9.0, 9.0, 0.7, 0.6], [1, 1, 0, 0, 1, 1], 1.0, 0.9)\nassert np.allclose(a, [0.4906, 0.434, 0.0, 0.0, 0.26, 0.4])  # the 9.0 values are never read\nb = skip_obs_gae([0, 0, 1], [0.5, 9.0, 0.7], [1, 0, 1], 0.5, 0.9)\nassert np.allclose(b, [-0.015, 0.0, 0.3])            # gamma discounts both the value and the credit\nprint(\"both pass\")",
+   "reference": "import numpy as np\n\ndef sao_weights(logp, logp_roll, eps_l, eps_h):\n    r = np.exp(logp - logp_roll)\n    return np.where((r > 1 - eps_l) & (r < 1 + eps_h), r, 0.0)\n\ndef skip_obs_gae(rewards, values, is_action, gamma, lam):\n    adv = np.zeros(len(values))\n    v_next = a_next = 0.0\n    for t in reversed(range(len(values))):\n        if not is_action[t]:\n            continue\n        delta = rewards[t] + gamma * v_next - values[t]\n        adv[t] = delta + gamma * lam * a_next\n        v_next, a_next = values[t], adv[t]\n    return adv",
    "evidence": [
-    {
-     "where": "Section 3.1, Equation 3"
-    },
-    {
-     "where": "Section 3.2, Equations 4 and 5"
-    }
-   ]
-  },
-  {
-   "id": "redraw",
-   "type": "map",
-   "title": "Redraw it from nothing",
-   "minutes": 5,
-   "parked": true,
-   "intro": "Every slot is empty. Start with where a task enters.",
-   "nodes": [
-    {
-     "id": "prompt",
-     "kind": "data",
-     "title": "Task prompt",
-     "sub": "One per rollout",
-     "receives": "A task from the pool.",
-     "does": "Starts exactly one attempt. GRPO would start eight.",
-     "passes": "A prompt."
-    },
-    {
-     "id": "roll",
-     "kind": "model",
-     "title": "Rollout policy",
-     "sub": "Acts, reads, acts",
-     "receives": "A prompt, plus tool output after each action.",
-     "does": "Generates actions over many turns, running weights that may lag the trainer.",
-     "passes": "A finished trajectory, sent the moment it ends."
-    },
-    {
-     "id": "logs",
-     "kind": "data",
-     "title": "Logged log-probs",
-     "sub": "log π_rollout per token",
-     "receives": "The rollout policy’s own sampling probabilities.",
-     "does": "Stands in for the old policy, so no older checkpoint has to be stored or run.",
-     "passes": "The denominator of the ratio."
-    },
-    {
-     "id": "critic",
-     "kind": "model",
-     "title": "Value model",
-     "sub": "2 updates per policy step",
-     "receives": "The trajectory, scored token by token.",
-     "does": "Predicts the return, replacing the group average as the baseline. Its attention weights stay frozen. The paper calls pretraining it on more data essential, and does not give the amount.",
-     "passes": "V at each action’s first and last token."
-    },
-    {
-     "id": "gae",
-     "kind": "proof",
-     "title": "Skip-observation GAE",
-     "sub": "Action to action",
-     "receives": "Rewards and critic values.",
-     "does": "Bridges from the last token of one action to the first token of the next, passing over tool output.",
-     "passes": "One advantage per action token."
-    },
-    {
-     "id": "mask",
-     "kind": "guard",
-     "title": "Band mask",
-     "sub": "f(r) = r or 0",
-     "receives": "Current and logged log-probs.",
-     "does": "Keeps a token at weight r inside the band and removes it outside. It does not clip to the edge.",
-     "passes": "A weight per token."
-    },
-    {
-     "id": "upd",
-     "kind": "model",
-     "title": "Policy update",
-     "sub": "f(r) · A · ∇log π",
-     "receives": "Weights and advantages.",
-     "does": "One gradient step. No waiting for other attempts at the same prompt.",
-     "passes": "New policy weights."
-    },
-    {
-     "id": "sync",
-     "kind": "data",
-     "title": "Weight sync",
-     "sub": "Back to rollouts",
-     "receives": "New policy weights.",
-     "does": "Refreshes the rollout side. The paper does not say how. It says only that the rollout engines may update several times during one trajectory.",
-     "passes": "A fresher rollout policy, still slightly behind."
-    }
-   ],
-   "blanks": [
-    "prompt",
-    "roll",
-    "logs",
-    "critic",
-    "gae",
-    "mask",
-    "upd",
-    "sync"
-   ],
-   "loop": {
-    "from": "sync",
-    "to": "roll",
-    "label": "fresher weights, always a little behind"
-   },
-   "evidence": [
-    {
-     "where": "Section 3"
-    }
+    {"where": "Section 3.1, Equation 3", "quote": "range are masked from gradient computation entirely to prevent instabilities arising from extreme"},
+    {"where": "Section 3.2, Equations 4 and 5", "quote": "bypass environment feedback tokens, linking the value of the current action directly to the value of"}
    ]
   },
   {
@@ -549,14 +398,11 @@
    "minutes": 4,
    "parked": true,
    "prompt": "Building a browser game takes a very different number of turns each time. Would you start with SAO or GRPO, and which measurement would change your mind?",
-   "reference": "Measure first: log the length of 100 attempts. If waiting is small, stay with GRPO plus the band mask, which got 93.5 to SAO's 97.3 with no critic to maintain. If waiting is large, the critic starts paying for itself. Two cautions: the authors say results may not transfer to smaller models or shorter rollouts, and module-level training has short, even attempts.",
+   "reference": "This is our judgment; the paper reports no waiting times. Measure first: log the length of 100 attempts. If waiting is small, start with GRPO plus the band mask, which got 93.5 to SAO's 97.3 on AIME 2025 and 27.0 to 29.8 on SWE-bench Verified, with no critic to maintain. If waiting is large, the critic starts paying for itself. Either way the rollout engine must save exact log-probs. One caution: the authors say results may not transfer to smaller models or shorter rollouts.",
    "evidence": [
-    {
-     "where": "Table 1"
-    },
-    {
-     "where": "Appendix B"
-    }
+    {"where": "Table 1", "quote": "GRPO (+ DIS) 93.5 70.8 84.0 70.0"},
+    {"where": "Appendix B, transfer", "quote": "to smaller models, non-agentic RLHF settings, or environments with dense rewards and shorter"},
+    {"where": "Appendix B, infrastructure", "quote": "deployment requires infrastructure that can reliably preserve token-level behavior probabilities during"}
    ]
   }
  ]

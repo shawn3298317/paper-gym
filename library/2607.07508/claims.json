@@ -1,52 +1,80 @@
 [
  {
   "claim": "Each prompt gets one rollout, which trains as soon as it finishes, so no group has to wait.",
-  "where": "Section 3",
+  "where": "Section 3, Figure 2",
+  "quote": "For SAO, each trajectory becomes available for training immediately upon completion.",
   "strength": "supported"
+ },
+ {
+  "claim": "Single rollouts reduce off-policy drift compared with groups. The paper argues this but reports no measurement of lag.",
+  "where": "Section 3.2",
+  "quote": "algorithms, e.g., GRPO, could introduce more severe off-policy.",
+  "strength": "not tested"
  },
  {
   "claim": "Tokens whose ratio leaves the band get weight 0 instead of being clipped to its edge.",
   "where": "Section 3.1, Equation 3",
+  "quote": "range are masked from gradient computation entirely to prevent instabilities arising from extreme",
+  "strength": "supported"
+ },
+ {
+  "claim": "The mask lets asynchronous GRPO train stably where plain GRPO collapses.",
+  "where": "Section 4.2, Figure 3",
+  "quote": "Vanilla GRPO tends to quickly collapse, while GRPO with DIS",
   "strength": "supported"
  },
  {
   "claim": "Advantages link action to action and skip tool output.",
   "where": "Section 3.2, Equations 4 and 5",
+  "quote": "bypass environment feedback tokens, linking the value of the current action directly to the value of",
   "strength": "supported"
  },
  {
   "claim": "The critic's instability comes mostly from its attention layers, so freezing them helps.",
   "where": "Section 3.2; Table 3",
+  "quote": "primarily from the Full Attention layers, whereas the Mixture-of-Experts (MoE) layers remain",
   "strength": "weak"
  },
  {
   "claim": "Updating the critic twice per policy step beats updating it once.",
-  "where": "Table 3",
+  "where": "Section 4.3, Table 3",
+  "quote": "results indicate that a single update is insufficient for the critic to accurately track rapid policy",
   "strength": "supported"
  },
  {
   "claim": "Pretraining the critic on more data is essential.",
   "where": "Section 3.2",
+  "quote": "value estimation is a major bottleneck. By significantly increasing the scale of the value pretraining",
   "strength": "weak"
  },
  {
   "claim": "SAO clearly beats GRPO on real coding tasks.",
-  "where": "Table 2",
+  "where": "Section 4.2, Table 2",
+  "quote": "As shown in Tables 1 and 2, SAO consistently outperforms all baselines on both agentic reasoning",
   "strength": "weak"
  },
  {
   "claim": "A learned critic matters; a simple running average will not do.",
-  "where": "Table 4",
+  "where": "Section 4.3, Table 4",
+  "quote": "In addition, the RL with running-mean reward achieves decent performance, but still lags far from",
   "strength": "supported"
  },
  {
   "claim": "SAO is 13 points better than GRPO at math.",
-  "where": "Table 1",
+  "where": "Section 4.2, Table 1",
+  "quote": "and coding benchmarks. Standard GRPO suffers from a performance collapse at approximately 160",
   "strength": "weak"
  },
  {
   "claim": "SAO can adapt a live product to changing users.",
-  "where": "Section 4.5",
+  "where": "Section 4.5; Appendix B",
+  "quote": "real user-facing online adaptation would require stronger safeguards, monitoring, and privacy review",
+  "strength": "not tested"
+ },
+ {
+  "claim": "SAO works at the scale of GLM-5.2. The paper states the deployment and gives no results for it.",
+  "where": "Abstract",
+  "quote": "To this end, SAO is successfully deployed in the agentic RL pipeline for training",
   "strength": "not tested"
  }
 ]

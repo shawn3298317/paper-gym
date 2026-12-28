@@ -8,7 +8,7 @@ You need [uv](https://docs.astral.sh/uv/), `pdftotext`, and Claude Code signed i
 
 The server uses only the standard library, so `python3 gym.py ...` also works with Python 3.10 or later. NumPy is for the coding exercises. Save your solution to a file and run it with `uv run solution.py`.
 
-SAO is included as a worked example. Its quotes are not filled in yet, so `check` fails for it and the app shows a notice. Run `python3 gym.py add 2607.07508` to download the paper, then ask for the quotes in the app.
+SAO is included as a worked example. The PDF is not in git. Run `python3 gym.py add 2607.07508` to download it.
 
 Add a paper with the box at the top of the app, or add a batch:
 
