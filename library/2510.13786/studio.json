@@ -1,0 +1,282 @@
+{
+ "contract": 1,
+ "id": "2510.13786",
+ "title": "The Art of Scaling Reinforcement Learning Compute for LLMs",
+ "short": "ScaleRL: forecast a long RL run from its first half",
+ "url": "https://arxiv.org/abs/2510.13786",
+ "type": "study",
+ "check": [
+  {"id": "theme", "q": "What is the main theme, in one line?"},
+  {"id": "place", "q": "Where does it sit in the field? What came just before it?"},
+  {"id": "open", "q": "What are you still unsure about?"}
+ ],
+ "exercises": [
+  {
+   "id": "derive-curve",
+   "type": "derive",
+   "title": "Take the curve apart",
+   "minutes": 6,
+   "intro": "The whole study rests on one curve: R_C = R0 + (A − R0) / (1 + (Cmid / C)^B). R0 is the starting pass rate, A the ceiling, C the compute. Work out each line on paper before you choose.",
+   "steps": [
+    {
+     "q": "Set C = Cmid. What pass rate does the curve give?",
+     "options": [
+      "A / 2",
+      "(A + R0) / 2",
+      "It depends on B"
+     ],
+     "answer": 1,
+     "eq": "R = R0 + (A − R0) / (1 + 1^B) = (A + R0) / 2",
+     "why": "Cmid marks half of the gain, not half of the ceiling. The model could already solve some problems before RL. B drops out because 1 to any power is 1."
+    },
+    {
+     "q": "Now let C be far larger than Cmid. What does the curve turn into?",
+     "options": [
+      "A − D / C^B,  with D = (A − R0) · Cmid^B",
+      "A − D · e^(−B·C),  with D = A − R0",
+      "R0 + D · C^B,  with D = (A − R0) / Cmid^B"
+     ],
+     "answer": 0,
+     "eq": "1 / (1 + x) ≈ 1 − x  for small x = (Cmid / C)^B",
+     "why": "This is the power law used for pre-training. The two forms differ only at low compute, where a power law has no floor. The third option is what you get at the other end, when C is far below Cmid."
+    },
+    {
+     "q": "You want B to be the slope of a straight line, as in Figure 7. What do you plot against log C?",
+     "options": [
+      "log R_C",
+      "log( (R_C − R0) / (A − R_C) )",
+      "log( A − R_C )"
+     ],
+     "answer": 1,
+     "eq": "(R_C − R0) / (A − R_C) = (C / Cmid)^B",
+     "why": "Gain made, divided by gain left. Look at what the formula needs: you must fix A before you can read off B. So a slope only compares two runs fairly when both use the same A. The paper sets A to the average over all runs and refits. The third option is straight only at high compute."
+    }
+   ],
+   "evidence": [
+    {"where": "Figure 3, the midpoint", "quote": "determines the compute point at which half of the total gain is achieved - smaller values correspond to faster ascent"},
+    {"where": "Appendix A.4, the power-law limit", "quote": "One thing to note is that at high compute regime, sigmoidal curve behaves same as power-law. Concretely,"},
+    {"where": "Section 4, fixing A", "quote": "to highlight efficiency differences via the slope B (details in Figure 7). Concretely, we average the asymptotic"}
+   ],
+   "next": "Which changes to a run push its midpoint further away?"
+  },
+  {
+   "id": "bet-midpoint",
+   "type": "predict",
+   "title": "Bet on the midpoint",
+   "minutes": 5,
+   "intro": "The standard ScaleRL run uses an 8B model, 14k tokens, a batch of 768 and 16 generations per prompt. It makes half of its gain by 2542 GPU-hours. Change one thing at a time. When does each new run reach half of its own gain?",
+   "items": [
+    {
+     "label": "32k tokens instead of 14k",
+     "actual": 11272,
+     "min": 1000,
+     "max": 15000
+    },
+    {
+     "label": "Batch of 2048 instead of 768",
+     "actual": 10909,
+     "min": 1000,
+     "max": 15000
+    },
+    {
+     "label": "17B×16 MoE instead of 8B",
+     "actual": 4242,
+     "min": 1000,
+     "max": 15000
+    },
+    {
+     "label": "8 generations per prompt, same total batch",
+     "actual": 2542,
+     "min": 1000,
+     "max": 15000
+    }
+   ],
+   "after": "Longer outputs and bigger batches push the midpoint out more than four times, and both lift the ceiling from 0.610 to 0.645. The bigger model has a ceiling of 0.710 and a much smaller delay. With 8 generations the midpoint does not move, but the ceiling is 0.585. That is 0.025 lower, just outside the paper's own 0.02 margin, although the text calls these curves essentially unchanged. Each of these settings appears to be a single run. That is our reading: the paper describes repeats only for the standard recipe.",
+   "evidence": [
+    {"where": "Table 1, standard run", "quote": "ScaleRL 2542 1.92 0.610"},
+    {"where": "Table 1, longer outputs", "quote": "ScaleRL-32k 11272 1.89 0.645"},
+    {"where": "Table 1, bigger batch", "quote": "ScaleRL-bs2048 10909 1.70 0.645"},
+    {"where": "Table 1, bigger model", "quote": "ScaleRL-Scout 4242 1.65 0.710"},
+    {"where": "Section 5, generations per prompt", "quote": "keep total batch fixed leaves fitted scaling curves essentially unchanged (Appendix A.13), suggesting that, at"},
+    {"where": "Appendix A.5, the margin", "quote": "A varied by at most ±0.015, suggesting 0.02 as a reasonable error margin on the estimates of asymptotic"}
+   ],
+   "derived": [
+    {"value": 0.025, "from": "0.610 - 0.585"}
+   ],
+   "next": "The paper fits the first half of a run and forecasts the rest. How much was left to forecast?"
+  },
+  {
+   "id": "left-to-forecast",
+   "type": "compute",
+   "title": "How hard was the forecast?",
+   "minutes": 5,
+   "q": "When the fitting window closes at 8,000 GPU-hours, how many of every 100 points of its total gain has the standard ScaleRL run already made?",
+   "setup": "The curve is fitted up to 8,000 GPU-hours and checked up to 16,000. Share of gain = 1 / (1 + (Cmid / C)^B), with Cmid = 2542 and B = 1.92. Use a calculator.",
+   "answer": 90,
+   "tol": 1.5,
+   "hints": [
+    {"near": 76, "text": "You left out the exponent. Raise Cmid / C to the power B before you add 1."},
+    {"near": 10, "text": "That is the share still to come. The question asks for the share already made."},
+    {"near": 68, "text": "That is 1 − Cmid / C. The curve is 1 / (1 + (Cmid / C)^B)."}
+   ],
+   "why": "About 90, and about 97 by 16,000. So this check mostly asks whether a run that is flattening keeps flattening. The 100,000 GPU-hour run is similar: with its values from Table 1, it has made about 93 of every 100 points by 50,000. This arithmetic is ours, not the paper's. The task is still not trivial: a power law fitted to the same first half of the big run predicts a ceiling of 1.0, where the sigmoid gives 0.645.",
+   "evidence": [
+    {"where": "Section 4, the fitting window", "quote": "sigmoidal curve up to 8000 GPU-hours and extrapolate to 16000 GPU-hours, observing that the predicted"},
+    {"where": "Table 1, standard run", "quote": "ScaleRL 2542 1.92 0.610"},
+    {"where": "Table 1, the 100,000 GPU-hour setting", "quote": "ScaleRL-bs2048 10909 1.70 0.645"},
+    {"where": "Appendix A.4, the power-law fit", "quote": "shown in Figure 1. When we fit a power-law curve between 1.5k–50k GPU hours, it predicts an asymptotic"}
+   ],
+   "next": "A run with a higher ceiling can still lose. For how long?"
+  },
+  {
+   "id": "crossover",
+   "type": "choice",
+   "title": "Which run wins on your budget?",
+   "minutes": 5,
+   "intro": "Two ScaleRL runs on the same 8B model. With 14k tokens: ceiling 0.610, midpoint 2542, B 1.92. With 32k tokens: ceiling 0.645, midpoint 11272, B 1.89.",
+   "q": "You must stop at 16,000 GPU-hours. Which run has the higher validation pass rate at that point?",
+   "options": [
+    "The 32k run, because its ceiling is higher",
+    "The 14k run, because its midpoint comes much earlier",
+    "Neither, because their B values are nearly the same"
+   ],
+   "answer": 1,
+   "why": "At 16,000 the 14k run has made about 97 of every 100 points of its gain, and the 32k run only about 66. B says how steep the climb is, not when it starts, so equal B values do not make the runs equal. The advice to put the ceiling first is about large budgets. Where the lead changes depends on the starting pass rate, which the paper does not report. If both start near 40 in 100, which is our reading of Figure 9a, the curves cross near 28,000 GPU-hours.",
+   "visual": "crossover",
+   "evidence": [
+    {"where": "Section 5, generation length", "quote": "progress (lower B and higher Cmid ) but consistently lifts the fitted asymptote (A), yielding higher final"},
+    {"where": "Table 1, longer outputs", "quote": "ScaleRL-32k 11272 1.89 0.645"},
+    {"where": "Appendix A.8, the advice", "quote": "practice, scaling strategies should prioritize design choices that raise the asymptotic ceiling A, and only then"}
+   ],
+   "next": "You can read the curves now. Do they back up the headlines?"
+  },
+  {
+   "id": "judge",
+   "type": "judge",
+   "title": "You are reviewer 2",
+   "minutes": 8,
+   "intro": "Give a reason, then rule. Rulings are Claude's judgment; the scores are the paper's. Keep the paper's 0.02 margin for ceilings in mind. The tables inside Figures 2, 4 and 7 can only be read in the PDF.",
+   "claims": [
+    {
+     "text": "In the 100,000 GPU-hour run, adding the second half of the data leaves the fitted ceiling the same, within the paper's margin.",
+     "verdict": 0,
+     "why": "Fitting the first 50k gives a ceiling of 0.645 and fitting all of it gives 0.655, inside the 0.02 margin. Two limits. The full fit also contains the first half, so the two are not independent, and the paper reports no forecast error. And this is a stable recipe: in Figure 2 the GRPO run falls off its own curve once training breaks down."
+    },
+    {
+     "text": "ScaleRL reaches a higher ceiling than every established recipe it was compared with.",
+     "verdict": 1,
+     "why": "It clearly beats three of the four. But the legend of Figure 2 gives MiniMax the same fitted ceiling, 0.61. What ScaleRL has over MiniMax is a faster climb. The baselines are also the authors' own versions, and no repeated runs are reported for them."
+    },
+    {
+     "text": "The leave-one-out runs show that every component of ScaleRL is needed.",
+     "verdict": 1,
+     "why": "FP32 lifts the baseline's ceiling from 0.52 to 0.61, yet taking it out of the finished recipe leaves the ceiling at 0.61. No removal moves the ceiling by more than the margin. The case then rests on B, for which the authors say an error margin is hard to estimate. Their DAPO comparison, 2.01 against 1.77, also mixes two kinds of fit: the first fixes A and the second does not. With A free in both, it is 1.92 against 1.77."
+    },
+    {
+     "text": "Switching from PPO-off-policy to PipelineRL raises the ceiling.",
+     "verdict": 1,
+     "why": "The paper disagrees with itself. Appendix A.11 says the switch moves the ceiling. Section 3.1 says the ceilings are similar, and the legend of Figure 4a gives all three setups 0.52. In the leave-one-out table the gap is 0.605 against 0.610, inside the margin. The gain in speed is the well-supported part."
+    },
+    {
+     "text": "The same curves will forecast RL for agents that act over many turns.",
+     "verdict": 2,
+     "why": "Every run here is on math, or math and code, with answers that can be checked automatically. The authors list multi-turn RL and agentic interaction as future work."
+    }
+   ],
+   "evidence": [
+    {"where": "Appendix A.7, fitting windows", "quote": "A = 0.645, while (0, 100k) gives B = 1.56, A = 0.655, (0, 50k) gets B = 1.7, A = 0.645, and (5k, 50k)"},
+    {"where": "Appendix A.5, the margin", "quote": "A varied by at most ±0.015, suggesting 0.02 as a reasonable error margin on the estimates of asymptotic"},
+    {"where": "Appendix A.16, the GRPO run", "quote": "algorithm. We saw the training became unstable post 6k GPU Hours due to truncations (Section A.15)."},
+    {"where": "Figure 2, the headline", "quote": "surpasses all other methods, achieving an asymptotic reward of A = 0.61. Stars denote evaluation points; solid curves"},
+    {"where": "Section 3.2, FP32 on the baseline", "quote": "the precision fix dramatically improves the asymptotic performance A from 0.52 to 0.61. Given this clear"},
+    {"where": "Section 4, FP32 in the full recipe", "quote": "makes little difference with dense 8B trained with ScaleRL (Figure 7), it provides large gains in GRPO/DAPO-"},
+    {"where": "Appendix A.5, no margin for B", "quote": "performance. Estimating the error margin for the fitted value B is difficult, as different algorithms with"},
+    {"where": "Section 3.1, similar ceilings", "quote": "We compare these approaches in Figure 4a. PipelineRL and PPO-off-policy achieve similar asymptotic"},
+    {"where": "Appendix A.11, a moved ceiling", "quote": "Importantly, this distinction affects the asymptotic performance c of the scaling curve, not just the efficiency"},
+    {"where": "Section 7, future work", "quote": "including multi-turn RL, agentic interaction, and long-form reasoning."}
+   ],
+   "next": "Under Parked, you can fit a curve yourself or plan a study of your own."
+  },
+  {
+   "id": "field",
+   "type": "match",
+   "title": "Where this paper came from",
+   "minutes": 5,
+   "parked": true,
+   "intro": "Each piece of work settled something and left something open. Match each gap to the work that left it.",
+   "items": [
+    {
+     "id": "pretrain",
+     "title": "Pre-training scaling laws",
+     "sub": "2020, 2022",
+     "text": "Power laws that predict big training runs from small ones.",
+     "gap": "The curve has no floor at low compute, where RL has much of its data"
+    },
+    {
+     "id": "reports",
+     "title": "Magistral, Kimi k1.5 reports",
+     "sub": "2025",
+     "text": "Describe full RL recipes for specific models.",
+     "gap": "Little evidence for why each choice beats the alternative"
+    },
+    {
+     "id": "prorl",
+     "title": "ProRL",
+     "sub": "2025",
+     "text": "Trains a 1.5B model for a long time and keeps it stable.",
+     "gap": "One long run shows that more RL helps, not what the next hour will buy"
+    },
+    {
+     "id": "lite",
+     "title": "LitePPO, Tricks or Traps",
+     "sub": "2025",
+     "text": "Compares common tricks under the same conditions on 4B and 8B models.",
+     "gap": "Ranks tricks at small compute, where the order can later flip"
+    },
+    {
+     "id": "scalerl",
+     "title": "ScaleRL",
+     "sub": "2025",
+     "text": "Fits a ceiling and a speed for each recipe, then checks the forecast.",
+     "gap": "No law yet that links the ceiling to model size or data"
+    }
+   ],
+   "evidence": [
+    {"where": "Appendix A.4, power laws", "quote": "unbounded at low compute and are typically fit only beyond a threshold C0 . In RL, where total training spans"},
+    {"where": "Appendix A.1, technical reports", "quote": "don’t share extensive experiments on why their design choices are better than the baselines."},
+    {"where": "Section 6, ProRL", "quote": "prolonged RL fine-tuning on LLMs (∼ 2000 optimization steps, 64 batch size) for 16K GPU-hours using a"},
+    {"where": "Section 6, LitePPO", "quote": "scale models and compute. This yields valuable algorithmic insights, but the focus is on comparative empirical"},
+    {"where": "Section 7, what ScaleRL leaves open", "quote": "A natural next step is to derive predictive “scaling laws” for RL across pre-training compute,"}
+   ]
+  },
+  {
+   "id": "code-fit",
+   "type": "code",
+   "title": "Fit the curve",
+   "minutes": 10,
+   "parked": true,
+   "intro": "Write the curve, then recover B and Cmid from data when the ceiling A is given. The straight line from the first exercise turns the fit into a linear one. This is a simplification: the paper searches a grid of A and Cmid and fits B for each pair. The last test shows how a wrong ceiling spoils the slope.",
+   "stub": "import numpy as np\n\ndef curve(C, A, B, Cmid, R0):\n    \"\"\"Pass rate after C GPU-hours.\"\"\"\n    ...\n\ndef fit_given_ceiling(C, R, A, R0):\n    \"\"\"Return (B, Cmid) from a straight-line fit against log C.\"\"\"\n    ...\n",
+   "tests": "C = np.array([2000., 4000., 8000., 16000.])\nassert np.isclose(curve(2542., 0.61, 1.92, 2542., 0.40), 0.505)   # half of the gain, not half of A\nR = curve(C, 0.61, 1.92, 2542., 0.40)\nB, Cmid = fit_given_ceiling(C, R, 0.61, 0.40)\nassert np.isclose(B, 1.92) and np.isclose(Cmid, 2542.)\nB_high, _ = fit_given_ceiling(C, R, 0.645, 0.40)\nassert B_high < B                                              # ceiling set too high: the slope looks worse\nprint(\"all pass\")",
+   "reference": "import numpy as np\n\ndef curve(C, A, B, Cmid, R0):\n    return R0 + (A - R0) / (1 + (Cmid / C) ** B)\n\ndef fit_given_ceiling(C, R, A, R0):\n    y = np.log((R - R0) / (A - R))\n    B, intercept = np.polyfit(np.log(C), y, 1)\n    return B, np.exp(-intercept / B)",
+   "evidence": [
+    {"where": "Appendix A.5, the paper's fit", "quote": "Directly fitting all three parameters {A, B, Cmid } is challenging. Instead, we perform a grid search over"},
+    {"where": "Section 4, fixing A", "quote": "to highlight efficiency differences via the slope B (details in Figure 7). Concretely, we average the asymptotic"}
+   ]
+  },
+  {
+   "id": "plan-study",
+   "type": "write",
+   "title": "Plan your own comparison",
+   "minutes": 5,
+   "parked": true,
+   "prompt": "You must pick one of two RL losses for a final run of 40,000 GPU-hours, and you can spend 16,000 on testing first. How do you split the 16,000, and what result would make you refuse to pick a winner?",
+   "reference": "This plan is our judgment, built on the paper's numbers. Give each loss two runs of 4,000 GPU-hours instead of one run of 8,000, because without a repeat you cannot tell a real gap from noise. Drop the first 1,500 hours, as the paper does, and fit a sigmoid to the rest. Compare ceilings first. If they differ by less than 0.02, refit both with the same A and compare B. Refuse to pick when the two runs of one loss differ as much as the two losses do, or when the curve has not started to bend, since the ceiling is then a guess. Watch truncations too: at batch size 768, rates of 10 to 15 in 100 usually came before a collapse, and a fit made before a collapse says nothing about what follows. The opposite choice is also defensible: one longer run per loss gives a better view of the ceiling and no view of the noise.",
+   "evidence": [
+    {"where": "Section 2.1, the early cut", "quote": "noted otherwise, all our scaling fits begin after ∼1.5k GPU hours. Further details of the fitting procedure are"},
+    {"where": "Appendix A.5, comparing B", "quote": "we can safely deduce that if two methods achieve similar A values (within 0.02), the one with higher B when"},
+    {"where": "Appendix A.15, truncations", "quote": "At batch size 768, we observed that truncations in the range of 10–15% typically destabilized training, with"}
+   ]
+  }
+ ]
+}

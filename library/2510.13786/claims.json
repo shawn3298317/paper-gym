@@ -1,0 +1,92 @@
+[
+ {
+  "claim": "For a stable recipe, a sigmoid fitted on the first half of a run forecasts the second half. The match is shown by eye; no forecast error is reported.",
+  "where": "Section 4, Extrapolating Scaling Curves",
+  "quote": "sigmoidal curve up to 8000 GPU-hours and extrapolate to 16000 GPU-hours, observing that the predicted",
+  "strength": "supported"
+ },
+ {
+  "claim": "A sigmoid finds the ceiling from early data where a power law misses it badly.",
+  "where": "Appendix A.4",
+  "quote": "shown in Figure 1. When we fit a power-law curve between 1.5k–50k GPU hours, it predicts an asymptotic",
+  "strength": "supported"
+ },
+ {
+  "claim": "The fitted ceiling of the 100,000 GPU-hour run barely depends on which part of the run is fitted.",
+  "where": "Appendix A.7",
+  "quote": "A = 0.645, while (0, 100k) gives B = 1.56, A = 0.655, (0, 50k) gets B = 1.7, A = 0.645, and (5k, 50k)",
+  "strength": "supported"
+ },
+ {
+  "claim": "Fitted ceilings closer than 0.02 should be treated as equal. The margin comes from three runs of one recipe.",
+  "where": "Appendix A.5",
+  "quote": "A varied by at most ±0.015, suggesting 0.02 as a reasonable error margin on the estimates of asymptotic",
+  "strength": "weak"
+ },
+ {
+  "claim": "ScaleRL reaches a higher ceiling than all the established recipes. The legend of Figure 2 gives MiniMax the same ceiling.",
+  "where": "Section 1, Figure 2",
+  "quote": "surpasses all other methods, achieving an asymptotic reward of A = 0.61. Stars denote evaluation points; solid curves",
+  "strength": "weak"
+ },
+ {
+  "claim": "The FP32 fix lifts the ceiling of the baseline recipe from 0.52 to 0.61.",
+  "where": "Section 3.2, Figure 5b",
+  "quote": "the precision fix dramatically improves the asymptotic performance A from 0.52 to 0.61. Given this clear",
+  "strength": "supported"
+ },
+ {
+  "claim": "Every component still helps once the recipe is complete. Ceilings stay within the margin, and the differences in B have no error estimate.",
+  "where": "Section 4, Figure 7",
+  "quote": "Across all axes, ScaleRL consistently remains the most effective configuration, slightly outperforming LOO",
+  "strength": "weak"
+ },
+ {
+  "claim": "PipelineRL reaches the same ceiling as PPO-off-policy with less compute.",
+  "where": "Section 3.1, Figure 4a",
+  "quote": "We compare these approaches in Figure 4a. PipelineRL and PPO-off-policy achieve similar asymptotic",
+  "strength": "supported"
+ },
+ {
+  "claim": "The off-policy algorithm moves the ceiling itself. This conflicts with Section 3.1 and with the fitted values.",
+  "where": "Appendix A.11",
+  "quote": "Importantly, this distinction affects the asymptotic performance c of the scaling curve, not just the efficiency",
+  "strength": "weak"
+ },
+ {
+  "claim": "Longer generations slow early progress but raise the ceiling.",
+  "where": "Section 5, Figure 9",
+  "quote": "progress (lower B and higher Cmid ) but consistently lifts the fitted asymptote (A), yielding higher final",
+  "strength": "supported"
+ },
+ {
+  "claim": "Larger batches raise the ceiling. The gain shows at 2048; the step from 512 to 768 is inside the margin.",
+  "where": "Section 5, Figure 10; Table 1",
+  "quote": "in-distribution validation performance continues to improve. Larger batches reliably improve the asymptote",
+  "strength": "supported"
+ },
+ {
+  "claim": "At a fixed total batch, the number of generations per prompt hardly matters. Table 1 has 8 generations 0.025 below 16.",
+  "where": "Section 5; Table 1",
+  "quote": "keep total batch fixed leaves fitted scaling curves essentially unchanged (Appendix A.13), suggesting that, at",
+  "strength": "weak"
+ },
+ {
+  "claim": "Truncation rates of 10 to 15% are a warning sign that training will destabilize.",
+  "where": "Appendix A.15",
+  "quote": "At batch size 768, we observed that truncations in the range of 10–15% typically destabilized training, with",
+  "strength": "supported"
+ },
+ {
+  "claim": "Good validation curves imply good generalization to new test sets. The authors see a correlation and leave the question open.",
+  "where": "Section 7, Generalization",
+  "quote": "of how well the LLM would generalize from the training distribution to held out test sets. While",
+  "strength": "weak"
+ },
+ {
+  "claim": "The same curves describe multi-turn and agentic RL.",
+  "where": "Section 7, Future work",
+  "quote": "including multi-turn RL, agentic interaction, and long-form reasoning.",
+  "strength": "not tested"
+ }
+]
