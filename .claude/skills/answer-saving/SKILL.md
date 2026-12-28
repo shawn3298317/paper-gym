@@ -20,11 +20,11 @@ Yes, if it touches any of these:
 
 Interface code must change answers only through the methods of `Session`. It must never write `session.state` itself.
 
-**Last confirmed in step with the code:** `31e8531f0152e529f0804dae9f89d62694f47882`
+**Last confirmed in step with the code:** `100e931bdf575b802768a2fdc0a7e359b95f592c`
 
 See what changed since then:
 
-    git diff 31e8531f0152e529f0804dae9f89d62694f47882 -- web/lib/answers.ts gym.py
+    git diff 100e931bdf575b802768a2fdc0a7e359b95f592c -- web/lib/answers.ts gym.py
 
 If git does not know that commit, treat the check as out of step and follow "Update the check".
 
