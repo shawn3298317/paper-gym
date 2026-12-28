@@ -493,6 +493,37 @@ class T(unittest.TestCase):
                 gym.run_claude = real
             self.assertEqual(call("GET", f"/api/papers/{B}")[1]["rev"]["compile"]["note"][:2], "no")
 
+    def test_paper_published_while_it_is_read_still_reaches_the_page(self):
+        f, real = gym.LIB / B / "studio.json", gym.studio
+        was = gym.rev(B)["studio"]
+
+        def read(pid):
+            old = real(pid)
+            f.write_text(f.read_text("utf8") + "\n", "utf8")  # a compile publishes right after the read
+            return old
+        gym.studio = read
+        try:
+            with server() as call:  # the old paper with the new version number would never be replaced
+                self.assertEqual(call("GET", f"/api/papers/{B}")[1]["rev"]["studio"], was)
+        finally:
+            gym.studio = real
+
+    def test_waiting_for_a_busy_paper_does_not_delay_the_others(self):
+        gym.STATUS.mkdir(parents=True, exist_ok=True); gym.report(A, "failed", "an old run")
+        seen, real, run = [], gym.claim, gym.run_claude
+
+        def claim(pid):
+            if pid == B:
+                seen.append(gym.progress(A)["stage"]); return None
+            return real(pid)
+        gym.claim, gym.run_claude = claim, lambda *a, **k: (False, "no")
+        try:
+            with contextlib.redirect_stdout(None):
+                gym.compile_papers([A, B])
+        finally:
+            gym.claim, gym.run_claude = real, run
+        self.assertEqual(seen, ["queued"])
+
     def test_damaged_answers_file_does_not_hide_other_papers(self):
         (gym.STATE / f"{B}.json").write_text("{bad")
         with server() as call:

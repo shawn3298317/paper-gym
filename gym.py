@@ -615,8 +615,9 @@ def compile_papers(pids):
             shutil.rmtree(keep, ignore_errors=True)
             replace(keep, d)
             return pid, False, ("; ".join(r.broken[:4]) if ok else out[:300]) + f" (draft kept in {keep})"
-    claims = {pid: claim(pid) for pid in pids}
+    claims = {}
     for pid in pids:
+        claims[pid] = claim(pid)
         if claims[pid]:
             report(pid, "queued")
     with cf.ThreadPoolExecutor(3) as ex:
@@ -702,8 +703,9 @@ class App(BaseHTTPRequestHandler):
             return self.send(404, {"error": "no such paper"})
         key = (self.command, what)
         if key == ("GET", None):
+            now = rev(pid)  # before the paper: if a compile publishes in between, the next poll sees a new version
             s, err = studio(pid)
-            return self.send(200, {"studio": s, "errors": err, "warnings": warnings(pid), "state": read_json(STATE / f"{pid}.json", {}), "threads": threads(pid), "rev": rev(pid), "pdf": (paper_dir(pid) / "paper.pdf").exists()})
+            return self.send(200, {"studio": s, "errors": err, "warnings": warnings(pid), "state": read_json(STATE / f"{pid}.json", {}), "threads": threads(pid), "rev": now, "pdf": (paper_dir(pid) / "paper.pdf").exists()})
         if key == ("GET", "rev"):
             return self.send(200, rev(pid))
         if key == ("GET", "messages"):
